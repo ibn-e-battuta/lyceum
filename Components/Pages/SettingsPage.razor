@@ -789,7 +789,7 @@
 
     private async Task DisableTotp()
     {
-        if (!await Users.VerifySecondFactorAsync(UserId, totpCode, $"settings-2fa:{UserId}", Totp))
+        if (!await Users.VerifySecondFactorAsync(UserId, totpCode, [$"pair:settings|2fa:{UserId}"], Totp))
         {
             securityFailed = true;
             securityMessage = L["That code isn't right."];

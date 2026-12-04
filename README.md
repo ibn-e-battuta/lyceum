@@ -129,6 +129,7 @@ Everything has a sensible default in the image. Override settings with environme
 | `TZ` | `Etc/UTC` | Time zone used for daily stats and streaks. |
 | `LYCEUM_ADMIN_USER` / `LYCEUM_ADMIN_PASSWORD` | – | Creates the first admin on startup, which skips the setup page. These only apply while no users exist. |
 | `Lyceum__TrustForwardedHeaders` | `false` | Set to `true` behind a reverse proxy, so Lyceum sees real client IPs and https. |
+| `Lyceum__AllowScriptsInPages` | `false` | Let HTML reading lessons run their own scripts. Off, only Lyceum's own scripts run in them. Turn on only for course files you trust. |
 | `Lyceum__RescanIntervalMinutes` | `30` | Rescans on a timer, in addition to watching for file changes. File watching doesn't work on SMB/NFS shares or Docker Desktop mounts. `0` turns the timer off. |
 | `Lyceum__WatchForChanges` | `true` | Watches library folders and rescans within seconds of a change. |
 | `Lyceum__CoursesRoot` | `/courses` | The folder of the main library. |
@@ -369,15 +370,16 @@ In **Nginx Proxy Manager**, turn on *Websockets Support* for the proxy host.
 ## Users & security
 
 - The first account is the admin. Admins add other users in **Settings → Users** and can make them admins, choose their libraries, reset their passwords or delete them. Deleting a user also deletes their data.
-- Passwords are hashed with ASP.NET Core Identity's PBKDF2 hasher. After 8 failed attempts, sign-in is blocked for 15 minutes for that username and IP.
+- Passwords are hashed with ASP.NET Core Identity's PBKDF2 hasher. Wrong passwords and two-factor codes are limited three ways, each for 15 minutes: 8 for one username from one IP, 20 for one username from any number of IPs, and 30 for one IP across all usernames. The middle limit also blocks the real user for those 15 minutes, which is the price of stopping guesses spread over many addresses.
 - Changing a password or role signs that user out on every device.
-- Everything except `/health`, `/offline.html` and the sign-in pages requires an account, including video files and thumbnails, and every file checks the user's library access. The Downloads page only shows what's stored on that device.
+- Everything except `/health`, `/offline.html` and the sign-in pages requires an account (the OpenAPI description at `/openapi/v1.json` included), including video files and thumbnails, and every file checks the user's library access. The Downloads page only shows what's stored on that device.
 - **Two-factor sign-in:** each user can turn it on in **Settings → Two-factor sign-in** with any authenticator app, and gets 8 single-use recovery codes. Admins can reset it for someone who lost their phone.
 - **Kids' profiles:** in **Settings → Users**, mark someone as a kid and set minutes per day. When the time is used up, videos stop until tomorrow. Kids can't create API keys or guest links; pick their libraries as for any user.
 - **Guest links:** on a course's Overview tab, *Share with a guest* creates a link that opens only that course until it expires (1 to 90 days), with no account needed. Revoking it deletes the guest's progress too. Admins see all links in Settings.
 - **Casting** uses links signed for that one lesson and valid for 6 hours, because the Chromecast can't send your sign-in cookie. The TV must reach Lyceum's address: open Lyceum by its LAN address (not `localhost`), or set the public address in Settings.
 - API keys are stored as SHA-256 hashes and shown only once.
-- HTML lessons run their own scripts inside Lyceum, as they would in a browser. Only add HTML lessons you trust.
+- HTML and Markdown lessons are shown with a Content-Security-Policy that lets only Lyceum's own scripts run, because the lesson frame shares Lyceum's origin and a script there could act as the signed-in user. Set `Lyceum__AllowScriptsInPages=true` for interactive HTML lessons you trust. Pictures and attachments opened on their own (an SVG, say) can't run scripts either.
+- Every response carries `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN` and `Referrer-Policy: same-origin`.
 - If you expose Lyceum to the internet, put it behind HTTPS (the Caddy example handles that).
 
 ## Upgrading

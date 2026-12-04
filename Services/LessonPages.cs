@@ -16,9 +16,24 @@ public static partial class LessonPages
         .DisableHtml()
         .Build();
 
+    /// <summary>Where the Markdown pages load highlight.js from; allowed by their Content-Security-Policy.</summary>
+    public const string HighlightJs = "https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/";
+
+    /// <summary>A fresh value for one response's Content-Security-Policy nonce.</summary>
+    public static string NewNonce() => Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+
+    /// <summary>
+    /// The policy for a reading lesson. Only Lyceum's own scripts (carrying the nonce) may run, so a course's
+    /// HTML can't act as the signed-in user: the frame shares Lyceum's origin. With <paramref name="allowPageScripts"/>
+    /// (Lyceum__AllowScriptsInPages=true) the page's own scripts run too, as before.
+    /// </summary>
+    public static string Policy(string nonce, bool allowPageScripts, bool highlightJs = false) => allowPageScripts
+        ? "object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
+        : $"script-src 'nonce-{nonce}'{(highlightJs ? " " + HighlightJs : "")}; object-src 'none'; base-uri 'none'; frame-ancestors 'self'";
+
     /// <summary>Opens links to other sites in a new tab instead of inside the lesson frame.</summary>
-    public const string LinkScript = """
-        <script>
+    public static string LinkScript(string nonce) => $$"""
+        <script nonce="{{nonce}}">
         document.addEventListener("click", function (e) {
           var a = e.target.closest && e.target.closest("a[href]");
           if (a && a.origin !== location.origin) { a.target = "_blank"; a.rel = "noopener"; }
@@ -26,7 +41,7 @@ public static partial class LessonPages
         </script>
         """;
 
-    public static string Markdown(string markdown, string title)
+    public static string Markdown(string markdown, string title, string nonce)
     {
         // Lectern (and other tools) start files with an HTML comment such as "<!-- source: … -->".
         markdown = LeadingComment().Replace(markdown, "");
@@ -34,19 +49,19 @@ public static partial class LessonPages
         var sb = new StringBuilder();
         sb.Append("<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">");
         sb.Append("<title>").Append(WebUtility.HtmlEncode(title)).Append("</title>");
-        sb.Append("<script>try{var t=localStorage.getItem('lyceum.theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}</script>");
+        sb.Append("<script nonce=\"").Append(nonce).Append("\">try{var t=localStorage.getItem('lyceum.theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}</script>");
         sb.Append("<style>").Append(Css).Append("</style>");
         sb.Append("<link rel=\"stylesheet\" href=\"https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css\">");
         sb.Append("</head><body><article class=\"md\">").Append(body).Append("</article>");
-        sb.Append("<script src=\"https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js\"></script>");
-        sb.Append("<script>window.hljs&&document.querySelectorAll('pre code').forEach(function(c){hljs.highlightElement(c)})</script>");
-        sb.Append(LinkScript).Append("</body></html>");
+        sb.Append("<script nonce=\"").Append(nonce).Append("\" src=\"").Append(HighlightJs).Append("highlight.min.js\"></script>");
+        sb.Append("<script nonce=\"").Append(nonce).Append("\">window.hljs&&document.querySelectorAll('pre code').forEach(function(c){hljs.highlightElement(c)})</script>");
+        sb.Append(LinkScript(nonce)).Append("</body></html>");
         return sb.ToString();
     }
 
     /// <summary>Shown for a moment when a page links to another lesson: asks the player to open that lesson.</summary>
-    public static string OpenLesson(string lessonId) =>
-        $"<!doctype html><meta charset=\"utf-8\"><script>parent.postMessage({{ lyceumLesson: \"{lessonId}\" }}, location.origin)</script>";
+    public static string OpenLesson(string lessonId, string nonce) =>
+        $"<!doctype html><meta charset=\"utf-8\"><script nonce=\"{nonce}\">parent.postMessage({{ lyceumLesson: \"{lessonId}\" }}, location.origin)</script>";
 
     [System.Text.RegularExpressions.GeneratedRegex(@"^\uFEFF?\s*<!--[\s\S]*?-->\s*")]
     private static partial System.Text.RegularExpressions.Regex LeadingComment();

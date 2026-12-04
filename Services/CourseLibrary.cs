@@ -18,6 +18,8 @@ public sealed class LyceumOptions
     public string KeysFolder { get; set; } = "keys";
     /// <summary>Set when running behind a reverse proxy so client IPs and https are detected.</summary>
     public bool TrustForwardedHeaders { get; set; }
+    /// <summary>Let HTML reading lessons run their own scripts. Off: only Lyceum's own scripts run in them.</summary>
+    public bool AllowScriptsInPages { get; set; }
 }
 
 /// <summary>What changed between two scans.</summary>

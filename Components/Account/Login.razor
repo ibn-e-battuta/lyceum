@@ -80,11 +80,11 @@
     private string SafeReturnUrl =>
         !string.IsNullOrEmpty(ReturnUrl) && ReturnUrl.StartsWith('/') && !ReturnUrl.StartsWith("//") && !ReturnUrl.StartsWith("/\\") ? ReturnUrl : AppPaths.Base + "/";
 
-    private string ThrottleKey(string who) => $"{HttpContext.Connection.RemoteIpAddress}|{who.Trim().ToLowerInvariant()}";
+    private string[] ThrottleKeys(string who) => UserService.ThrottleKeys(HttpContext.Connection.RemoteIpAddress?.ToString(), who);
 
     private async Task SignInAsync()
     {
-        var key = ThrottleKey(Input!.Username);
+        var key = ThrottleKeys(Input!.Username);
         if (Users.IsLockedOut(key))
         {
             error = L["Too many attempts. Try again in 15 minutes."];
@@ -122,7 +122,7 @@
             error = L["That took too long. Sign in again."];
             return;
         }
-        var key = ThrottleKey($"2fa:{userId}");
+        var key = ThrottleKeys($"2fa:{userId}");
         if (Users.IsLockedOut(key))
         {
             error = L["Too many attempts. Try again in 15 minutes."];

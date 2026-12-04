@@ -220,6 +220,21 @@ if (!app.Environment.IsDevelopment())
     app.UseExceptionHandler("/error", createScopeForErrors: true);
 }
 
+// Basic security headers on every response. Reading lessons set their own Content-Security-Policy below.
+// Added as the response starts, so static files (which set their own headers) get them too.
+app.Use((ctx, next) =>
+{
+    ctx.Response.OnStarting(() =>
+    {
+        var h = ctx.Response.Headers;
+        h.TryAdd("X-Content-Type-Options", "nosniff");
+        h.TryAdd("Referrer-Policy", "same-origin");
+        h.TryAdd("X-Frame-Options", "SAMEORIGIN");
+        return Task.CompletedTask;
+    });
+    return next(ctx);
+});
+
 app.UseRequestLocalization(o =>
 {
     var cultures = Localizer.Languages.Keys.Select(c => new CultureInfo(c)).ToList();
@@ -232,7 +247,7 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.UseAntiforgery();
 app.MapStaticAssets().AllowAnonymous();
-app.MapOpenApi().AllowAnonymous();
+app.MapOpenApi(); // the API's description needs a sign-in or an API key, like the API itself
 
 // Guest links: sign in as the link's guest account and go straight to the course.
 app.MapGet("/guest/{token}", async (string token, HttpContext ctx, GuestService guests, CourseLibrary lib) =>
@@ -366,25 +381,34 @@ app.MapGet("/lesson/{id}/{**path}", async (string id, string? path, HttpContext 
     // A link to another lesson of this course: let the player open it, so progress and the outline follow.
     // (Opened in its own tab instead, the page simply follows the link.)
     var other = course.AllLessons.FirstOrDefault(l => l.FullPath == target);
+    // Only Lyceum's own scripts run in these pages (unless Lyceum__AllowScriptsInPages=true): see LessonPages.Policy.
+    var nonce = LessonPages.NewNonce();
     if (ctx.Request.Headers["Sec-Fetch-Dest"] == "iframe" && other is not null && other.Id != lesson.Id)
-        return Results.Content(LessonPages.OpenLesson(other.Id), "text/html; charset=utf-8");
+    {
+        ctx.Response.Headers.ContentSecurityPolicy = LessonPages.Policy(nonce, allowPageScripts: false);
+        return Results.Content(LessonPages.OpenLesson(other.Id, nonce), "text/html; charset=utf-8");
+    }
 
     var ext = Path.GetExtension(target).ToLowerInvariant();
     ctx.Response.Headers.CacheControl = "private, no-cache";
     if (ext is ".md" or ".markdown")
     {
         var title = other?.Title ?? Path.GetFileNameWithoutExtension(target);
-        return Results.Content(LessonPages.Markdown(await File.ReadAllTextAsync(target), title), "text/html; charset=utf-8");
+        ctx.Response.Headers.ContentSecurityPolicy = LessonPages.Policy(nonce, allowPageScripts: false, highlightJs: true);
+        return Results.Content(LessonPages.Markdown(await File.ReadAllTextAsync(target), title, nonce), "text/html; charset=utf-8");
     }
     if (ext is ".html" or ".htm")
     {
         // Stream the page as it is, then add the script that sends outside links to a new tab.
+        ctx.Response.Headers.ContentSecurityPolicy = LessonPages.Policy(nonce, hubOptions.AllowScriptsInPages);
         ctx.Response.ContentType = "text/html; charset=utf-8";
         await using (var file = File.OpenRead(target)) await file.CopyToAsync(ctx.Response.Body);
-        await ctx.Response.WriteAsync(LessonPages.LinkScript);
+        await ctx.Response.WriteAsync(LessonPages.LinkScript(nonce));
         return Results.Empty;
     }
+    // Pictures, stylesheets and other files next to the page: an SVG or XML file opened on its own can't run scripts.
     if (!contentTypes.TryGetContentType(target, out var type)) type = "application/octet-stream";
+    NoScripts(ctx, type);
     return TypedResults.PhysicalFile(target, type, enableRangeProcessing: true);
 });
 
@@ -402,10 +426,11 @@ app.MapPost("/api/media/{id}/prepare", async (string id, string variant, ClaimsP
     return Results.Ok(new { ready = transcoder.PreparedFile(lesson, v) is not null, state = job?.State.ToString(), percent = job?.Percent });
 }).DisableAntiforgery();
 
-app.MapGet("/attachment/{id}", async (string id, bool? download, ClaimsPrincipal user, CourseLibrary lib, UserService users) =>
+app.MapGet("/attachment/{id}", async (string id, bool? download, HttpContext ctx, ClaimsPrincipal user, CourseLibrary lib, UserService users) =>
 {
     if (lib.GetAttachment(id) is not { } a || await AccessibleCourse(user, a.Course, users) is null || !File.Exists(a.File.FullPath)) return Results.NotFound();
     if (!contentTypes.TryGetContentType(a.File.FullPath, out var type)) type = "application/octet-stream";
+    NoScripts(ctx, type);
     // PDFs/images open in the browser; everything else downloads.
     return a.File.OpensInBrowser && download != true
         ? TypedResults.PhysicalFile(a.File.FullPath, type, enableRangeProcessing: true)
@@ -432,6 +457,7 @@ app.MapGet("/cover/{courseId}", async (string courseId, ClaimsPrincipal user, Co
     if (course.CoverPath is not null)
     {
         contentTypes.TryGetContentType(course.CoverPath, out var type);
+        NoScripts(ctx, type);
         ctx.Response.Headers.CacheControl = cache;
         return TypedResults.PhysicalFile(course.CoverPath, type ?? "image/jpeg");
     }
@@ -519,6 +545,14 @@ app.MapLyceumApi();
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 
 app.Run();
+
+// Course files served as they are (pictures, attachments): an SVG, XML or HTML file opened on its own can't run
+// scripts on Lyceum's origin. PDFs are left alone: Chrome's PDF viewer won't open under a restrictive policy.
+static void NoScripts(HttpContext ctx, string? contentType)
+{
+    if (contentType is "application/pdf") return;
+    ctx.Response.Headers.ContentSecurityPolicy = "script-src 'none'; object-src 'none'; frame-ancestors 'self'";
+}
 
 static string LocalUrl(string? url) => url is { Length: > 0 } u && u.StartsWith('/') && !u.StartsWith("//") && !u.StartsWith("/\\") ? u : AppPaths.Base + "/";
 

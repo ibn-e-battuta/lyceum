@@ -203,13 +203,51 @@ public sealed class UserService(IDbContextFactory<ProgressDb> dbFactory, ILogger
 
     // ---------- sign in ----------
 
-    /// <summary>Blocks a username/IP pair for 15 minutes after 8 wrong passwords.</summary>
-    public bool IsLockedOut(string key) =>
-        _failures.TryGetValue(key, out var f) && f.Failures >= 8 && DateTime.UtcNow - f.WindowStart < TimeSpan.FromMinutes(15);
+    // Wrong passwords and codes are counted three ways, each over a 15-minute window:
+    //   pair: one address guessing one account          -> blocked after 8
+    //   acct: one account, from any number of addresses -> blocked after 20 (guessing spread over many addresses)
+    //   addr: one address, across every account         -> blocked after 30 (one address trying many usernames)
+    private static readonly TimeSpan ThrottleWindow = TimeSpan.FromMinutes(15);
+    private const int PairLimit = 8, AccountLimit = 20, AddressLimit = 30;
 
-    public async Task<AppUser?> VerifyAsync(string username, string password, string throttleKey)
+    /// <summary>The counters a sign-in attempt by <paramref name="who"/> from <paramref name="ip"/> is checked against.</summary>
+    public static string[] ThrottleKeys(string? ip, string who)
     {
-        if (IsLockedOut(throttleKey)) return null;
+        var w = who.Trim().ToLowerInvariant();
+        ip = string.IsNullOrEmpty(ip) ? "unknown" : ip;
+        return [$"pair:{ip}|{w}", $"acct:{w}", $"addr:{ip}"];
+    }
+
+    private static int LimitFor(string key) =>
+        key.StartsWith("acct:", StringComparison.Ordinal) ? AccountLimit
+        : key.StartsWith("addr:", StringComparison.Ordinal) ? AddressLimit
+        : PairLimit;
+
+    /// <summary>True while any of the counters is over its limit.</summary>
+    public bool IsLockedOut(IEnumerable<string> keys) => keys.Any(key =>
+        _failures.TryGetValue(key, out var f) && f.Failures >= LimitFor(key) && DateTime.UtcNow - f.WindowStart < ThrottleWindow);
+
+    private void RecordFailure(IEnumerable<string> keys)
+    {
+        var now = DateTime.UtcNow;
+        foreach (var key in keys)
+            _failures.AddOrUpdate(key, (1, now), (_, f) => now - f.WindowStart > ThrottleWindow ? (1, now) : (f.Failures + 1, f.WindowStart));
+        // Forget expired counters, so guesses from many addresses can't grow this without limit.
+        if (_failures.Count > 10_000)
+            foreach (var (key, f) in _failures)
+                if (now - f.WindowStart > ThrottleWindow) _failures.TryRemove(key, out _);
+    }
+
+    /// <summary>After a success, clear this account's counters (the address's counter keeps counting other accounts).</summary>
+    private void ClearFailures(IEnumerable<string> keys)
+    {
+        foreach (var key in keys)
+            if (!key.StartsWith("addr:", StringComparison.Ordinal)) _failures.TryRemove(key, out _);
+    }
+
+    public async Task<AppUser?> VerifyAsync(string username, string password, string[] throttleKeys)
+    {
+        if (IsLockedOut(throttleKeys)) return null;
         await using var db = await dbFactory.CreateDbContextAsync();
         var user = await db.Users.FirstOrDefaultAsync(u => u.Username == username.Trim());
         var ok = false;
@@ -227,11 +265,10 @@ public sealed class UserService(IDbContextFactory<ProgressDb> dbFactory, ILogger
 
         if (!ok)
         {
-            _failures.AddOrUpdate(throttleKey, (1, DateTime.UtcNow), (_, f) =>
-                DateTime.UtcNow - f.WindowStart > TimeSpan.FromMinutes(15) ? (1, DateTime.UtcNow) : (f.Failures + 1, f.WindowStart));
+            RecordFailure(throttleKeys);
             return null;
         }
-        _failures.TryRemove(throttleKey, out _);
+        ClearFailures(throttleKeys);
         user!.LastLoginAt = DateTime.UtcNow;
         await db.SaveChangesAsync();
         return user;
@@ -380,9 +417,9 @@ public sealed class UserService(IDbContextFactory<ProgressDb> dbFactory, ILogger
     }
 
     /// <summary>Checks a 6-digit code or a recovery code (recovery codes work once).</summary>
-    public async Task<bool> VerifySecondFactorAsync(int userId, string code, string throttleKey, TotpService totp)
+    public async Task<bool> VerifySecondFactorAsync(int userId, string code, string[] throttleKeys, TotpService totp)
     {
-        if (IsLockedOut(throttleKey)) return false;
+        if (IsLockedOut(throttleKeys)) return false;
         await using var db = await dbFactory.CreateDbContextAsync();
         var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId);
         if (user is null || !user.TotpEnabled || user.TotpSecret is null) return false;
@@ -408,11 +445,10 @@ public sealed class UserService(IDbContextFactory<ProgressDb> dbFactory, ILogger
         }
         if (!ok)
         {
-            _failures.AddOrUpdate(throttleKey, (1, DateTime.UtcNow), (_, f) =>
-                DateTime.UtcNow - f.WindowStart > TimeSpan.FromMinutes(15) ? (1, DateTime.UtcNow) : (f.Failures + 1, f.WindowStart));
+            RecordFailure(throttleKeys);
             return false;
         }
-        _failures.TryRemove(throttleKey, out _);
+        ClearFailures(throttleKeys);
         return true;
     }
 
