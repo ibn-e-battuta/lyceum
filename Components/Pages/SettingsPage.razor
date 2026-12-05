@@ -386,14 +386,14 @@
 
         <section class="panel" id="notifications">
             <h2>@L["Notifications"]</h2>
-            <p class="muted tiny">@L["Send events to ntfy (phone push notifications) or any webhook (Home Assistant, Discord via a bridge, n8n…)."]</p>
+            <p class="muted tiny">@L["Send events to ntfy (phone push notifications), a Telegram chat, or any webhook (Home Assistant, Discord via a bridge, n8n…)."]</p>
             <label class="field"><span>@L["Public address of Lyceum (for links in notifications)"]</span>
                 <input @bind="server.PublicUrl" placeholder="https://courses.example.com" @bind:after="SaveServer" />
             </label>
             @foreach (var t in notify.Targets)
             {
                 <div class="job">
-                    <span class="job-title"><strong>@(t.Type == "ntfy" ? "ntfy" : "Webhook")</strong> <code>@t.Url</code></span>
+                    <span class="job-title"><strong>@(t.Type switch { "ntfy" => "ntfy", "telegram" => "Telegram", _ => "Webhook" })</strong> <code>@t.Url</code></span>
                     <span class="muted tiny">@string.Join(", ", EventsOf(t))</span>
                     <button class="btn ghost small" @onclick="() => TestTarget(t)">@L["Test"]</button>
                     <button class="icon-btn" title="@L["Delete"]" @onclick="() => RemoveTarget(t)"><Icon Name="trash-2" /></button>
@@ -403,11 +403,16 @@
             <div class="row form-row">
                 <select @bind="newTargetType">
                     <option value="ntfy">ntfy</option>
+                    <option value="telegram">Telegram</option>
                     <option value="webhook">Webhook (JSON POST)</option>
                 </select>
-                <input placeholder="@(newTargetType == "ntfy" ? "https://ntfy.sh/my-courses" : "https://example.com/hook")" @bind="newTargetUrl" />
-                <input type="password" placeholder="@L["Token (optional)"]" @bind="newTargetToken" autocomplete="off" />
+                <input placeholder="@(newTargetType switch { "ntfy" => "https://ntfy.sh/my-courses", "telegram" => L["Chat ID, such as -1001234567890"], _ => "https://example.com/hook" })" @bind="newTargetUrl" />
+                <input type="password" placeholder="@(newTargetType == "telegram" ? L["Bot token"] : L["Token (optional)"])" @bind="newTargetToken" autocomplete="off" />
             </div>
+            @if (newTargetType == "telegram")
+            {
+                <p class="muted tiny">@L["Make a bot with @BotFather and copy its token. Add the bot to your group (or send it a message), then use the group's chat ID: a group's starts with a minus sign."]</p>
+            }
             <div class="row">
                 <label class="toggle tiny"><input type="checkbox" @bind="newOnAdded" /> @L["New course"]</label>
                 <label class="toggle tiny"><input type="checkbox" @bind="newOnRemoved" /> @L["Course removed"]</label>
@@ -1071,17 +1076,37 @@
 
     private async Task AddTarget()
     {
-        if (!IsAdmin || !Uri.TryCreate(newTargetUrl.Trim(), UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+        if (!IsAdmin) return;
+        string url;
+        if (newTargetType == "telegram")
+        {
+            // A chat ID is a number (groups and channels are negative), or @name for a public channel.
+            url = newTargetUrl.Trim();
+            if (!System.Text.RegularExpressions.Regex.IsMatch(url, @"^(-?\d{1,20}|@[A-Za-z][A-Za-z0-9_]{4,31})$"))
+            {
+                notifyFailed = true;
+                notifyMessage = L["Enter the chat ID: digits, starting with - for a group."];
+                return;
+            }
+            if (!System.Text.RegularExpressions.Regex.IsMatch(newTargetToken.Trim(), @"^\d+:[A-Za-z0-9_-]{30,}$"))
+            {
+                notifyFailed = true;
+                notifyMessage = L["Enter the bot token from @BotFather, such as 123456:ABC-DEF…"];
+                return;
+            }
+        }
+        else if (!Uri.TryCreate(newTargetUrl.Trim(), UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
         {
             notifyFailed = true;
             notifyMessage = L["Enter a full http(s) URL."];
             return;
         }
+        else url = uri.ToString();
         notify = notify with
         {
             Targets = [.. notify.Targets, new NotificationTarget
             {
-                Type = newTargetType, Url = uri.ToString(), Token = string.IsNullOrWhiteSpace(newTargetToken) ? null : newTargetToken.Trim(),
+                Type = newTargetType, Url = url, Token = string.IsNullOrWhiteSpace(newTargetToken) ? null : newTargetToken.Trim(),
                 OnCourseAdded = newOnAdded, OnCourseRemoved = newOnRemoved, OnTranscriptsDone = newOnTranscripts, OnCourseCompleted = newOnCompleted,
             }],
         };

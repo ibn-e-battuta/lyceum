@@ -306,6 +306,7 @@ New people get an account on their first sign-in. If no accounts exist yet, the 
 In **Settings → Notifications**, add any number of destinations:
 
 - **ntfy**: the topic URL, such as `https://ntfy.sh/my-courses` or your own server, with an optional access token. You get phone push notifications with a link to the course; set the public address so the links work.
+- **Telegram**: a chat ID and a bot token. Make a bot with [@BotFather](https://t.me/BotFather), add it to a group (or message it), and use that chat's ID (a group's starts with `-`). Messages show the title in bold, the details, and an *Open in Lyceum* link when the public address is set. The token is stored with the other settings and never logged.
 - **Webhook**: a JSON `POST` (`{ event, title, message, url, data, timestamp }`) to Home Assistant, n8n, Node-RED, or Discord or Slack through a bridge. The optional token is sent as `Authorization: Bearer`.
 
 Events: new course, course removed, transcription batch finished, and someone finished a course (only for people who share their activity).

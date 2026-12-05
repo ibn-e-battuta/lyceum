@@ -60,6 +60,8 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<ReminderService>()
 builder.Services.AddSingleton<NotificationService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<NotificationService>());
 builder.Services.AddHttpClient();
+// Telegram puts the bot token in the URL, so this client logs no requests.
+builder.Services.AddHttpClient(NotificationService.TelegramClient).RemoveAllLoggers();
 builder.Services.AddOpenApi(o => o.AddDocumentTransformer((doc, _, _) =>
 {
     doc.Info.Title = "Lyceum API";

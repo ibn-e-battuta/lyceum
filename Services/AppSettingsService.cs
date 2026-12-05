@@ -40,11 +40,11 @@ public sealed record AiSettings
 public sealed record NotificationTarget
 {
     public string Id { get; init; } = Guid.NewGuid().ToString("N")[..8];
-    /// <summary>webhook | ntfy</summary>
+    /// <summary>webhook | ntfy | telegram</summary>
     public string Type { get; init; } = "webhook";
-    /// <summary>Webhook URL, or the ntfy topic URL such as https://ntfy.sh/my-courses.</summary>
+    /// <summary>Webhook URL, the ntfy topic URL such as https://ntfy.sh/my-courses, or for Telegram the chat ID.</summary>
     public string Url { get; init; } = "";
-    /// <summary>Optional bearer token (ntfy access token or webhook secret).</summary>
+    /// <summary>Optional bearer token (ntfy access token or webhook secret). For Telegram, the bot token (required).</summary>
     public string? Token { get; init; }
     public bool OnCourseAdded { get; init; } = true;
     public bool OnCourseRemoved { get; init; }

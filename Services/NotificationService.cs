@@ -66,6 +66,9 @@ public sealed class NotificationService(
         }
     }
 
+    /// <summary>Named HTTP client for Telegram, registered without request logging: the bot token is part of the URL.</summary>
+    public const string TelegramClient = "telegram";
+
     /// <summary>Returns an error message, or null when it was delivered.</summary>
     public async Task<string?> SendToAsync(NotificationTarget target, Notification n)
     {
@@ -73,6 +76,7 @@ public sealed class NotificationService(
         {
             var server = await settings.GetAsync<ServerSettings>();
             var link = n.Path is not null && !string.IsNullOrWhiteSpace(server.PublicUrl) ? server.PublicUrl!.TrimEnd('/') + n.Path : null;
+            if (target.Type == "telegram") return await SendTelegramAsync(target, n, link);
             using var http = httpFactory.CreateClient();
             http.Timeout = TimeSpan.FromSeconds(15);
             using var req = new HttpRequestMessage(HttpMethod.Post, target.Url);
@@ -105,6 +109,48 @@ public sealed class NotificationService(
         catch (Exception ex)
         {
             return ex.Message;
+        }
+    }
+
+    /// <summary>
+    /// Telegram's Bot API: Url holds the chat ID (a group's starts with -), Token the bot token.
+    /// The token is never put in an error message or a log line.
+    /// </summary>
+    private async Task<string?> SendTelegramAsync(NotificationTarget target, Notification n, string? link)
+    {
+        if (string.IsNullOrWhiteSpace(target.Token)) return "No bot token.";
+        static string Esc(string v) => System.Net.WebUtility.HtmlEncode(v);
+        var text = $"<b>{Esc(n.Title)}</b>\n{Esc(n.Message)}";
+        if (link is not null) text += $"\n<a href=\"{Esc(link)}\">Open in Lyceum</a>";
+
+        using var http = httpFactory.CreateClient(TelegramClient);
+        http.Timeout = TimeSpan.FromSeconds(15);
+        var body = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object>
+        {
+            ["chat_id"] = target.Url.Trim(),
+            ["text"] = text,
+            ["parse_mode"] = "HTML",
+            ["link_preview_options"] = new Dictionary<string, object> { ["is_disabled"] = true },
+        });
+        using var content = new StringContent(body, Encoding.UTF8, "application/json");
+        HttpResponseMessage resp;
+        try
+        {
+            resp = await http.PostAsync($"https://api.telegram.org/bot{target.Token.Trim()}/sendMessage", content);
+        }
+        catch (TaskCanceledException) { return "Telegram did not answer in 15 seconds."; }
+        catch (HttpRequestException ex) { return "Could not reach Telegram: " + ex.HttpRequestError; }
+        using (resp)
+        {
+            if (resp.IsSuccessStatusCode) return null;
+            // Telegram explains failures in {"ok":false,"description":"Bad Request: chat not found"}.
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+                if (doc.RootElement.TryGetProperty("description", out var d) && d.GetString() is { } desc) return desc;
+            }
+            catch (System.Text.Json.JsonException) { }
+            return $"{(int)resp.StatusCode} {resp.ReasonPhrase}";
         }
     }
 }
