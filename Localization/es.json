@@ -174,6 +174,7 @@
  "Folder, e.g. /media/kids": "Carpeta, p. ej. /media/kids",
  "Follow along": "Seguir el vídeo",
  "For scripts and apps. Send the key as Authorization: Bearer <key>. Keys act as you and can see what you can see.": "Para scripts y apps. Envía la clave como Authorization: Bearer <key>. Las claves actúan como tú y ven lo que tú ves.",
+ "From the course website": "Del sitio web del curso",
  "Getting Started": "Primeros pasos",
  "Goals": "Objetivos",
  "Good": "Bien",
@@ -548,7 +549,7 @@
  "{0} running · {1} queued · {2} done · {3} failed": "{0} en marcha · {1} en cola · {2} hechas · {3} fallidas",
  "{0} sections": "{0} secciones",
  "{0} sources": "{0} fuentes",
- "{0} thumbnails · {1} generated transcripts": "{0} miniaturas · {1} transcripciones generadas",
+ "{0} thumbnails · {1} transcripts": "{0} miniaturas · {1} transcripciones",
  "{0} visits": "{0} visitas",
  "…and {0} more.": "…y {0} más."
 }

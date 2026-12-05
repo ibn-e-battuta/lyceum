@@ -32,6 +32,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; background: var(--bg); color: var(--text); }
 body { font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 14px; line-height: 1.45; }
 a { color: inherit; text-decoration: none; }
@@ -85,10 +86,7 @@ input[type=checkbox], input[type=radio] { width: 16px; height: 16px; margin: 0; 
   border-bottom: 1px solid var(--line); height: 60px;
 }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
-.logo {
-  width: 32px; height: 32px; border-radius: 8px; flex: none; display: inline-block;
-  background: url("icon.svg") center / cover no-repeat;
-}
+.logo { width: 32px; height: 32px; border-radius: 8px; flex: none; display: block; }
 .topbar .search, .search { flex: 1; min-width: 180px; max-width: 520px; margin-left: auto; padding: 0 16px; border-radius: 999px; }
 
 /* ---------- home ---------- */
@@ -476,6 +474,22 @@ a.stamp:hover, button.stamp:hover { background: rgb(var(--accent-rgb) / .3); }
 }
 .topbar .search + .btn + .user-chip, .topbar .search + .user-chip { margin-left: 0; }
 .user-chip:hover { color: var(--text); }
+/* Account menu: Stats, Downloads, Settings, Admin and Sign out, behind the name at the right. */
+.user-menu { position: relative; margin-left: auto; flex: none; }
+.topbar .search ~ .user-menu, .topbar .btn ~ .user-menu { margin-left: 0; }
+.user-menu > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; margin-left: 0; padding: 4px 12px 4px 4px; max-width: 200px; }
+.user-menu > summary::-webkit-details-marker { display: none; }
+.user-menu[open] > summary { color: var(--text); }
+.user-initial { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; flex: none;
+  background: var(--accent); color: var(--on-accent); font-weight: 600; font-size: 12px; }
+.user-menu .menu { position: absolute; right: 0; top: calc(100% + 6px); min-width: 200px; z-index: 50; padding: 6px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 32px rgba(0,0,0,.18);
+  display: flex; flex-direction: column; }
+.user-menu .menu a, .user-menu .menu button { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 6px;
+  color: var(--text); font: inherit; background: none; border: 0; width: 100%; text-align: left; cursor: pointer; }
+.user-menu .menu a:hover, .user-menu .menu button:hover, .user-menu .menu a.active { background: var(--panel-2); }
+.user-menu .menu .icon { color: var(--muted); }
+.user-menu .menu form { margin: 4px 0 0; padding-top: 4px; border-top: 1px solid var(--line); }
 /* A row of controls: fields grow, labels sit on top, everything lines up along the bottom. */
 .form-row { align-items: flex-end; gap: 12px; }
 .form-row > input, .form-row > select { width: auto; flex: 1 1 200px; }
@@ -540,6 +554,12 @@ a.stamp:hover, button.stamp:hover { background: rgb(var(--accent-rgb) / .3); }
 .md p { margin: 6px 0; }
 .md ul, .md ol { padding-left: 20px; margin: 6px 0; }
 .md code { font-size: 12px; }
+.md blockquote { margin: 6px 0 6px 4px; padding-left: 12px; border-left: 2px solid var(--line-strong); color: var(--muted); }
+.md hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
+.md a { color: var(--accent-2); }
+.lesson-text { margin-bottom: 24px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.site-comments { padding: 4px 0 8px; }
+.site-comments p strong:first-child { color: var(--text); }
 .md pre { background: var(--panel-2); padding: 10px 12px; border-radius: 8px; overflow-x: auto; }
 .md a.cite { color: var(--accent-2); font-weight: 600; font-size: 12px; vertical-align: super; }
 .ask-form { flex-wrap: nowrap; margin-top: 10px; }

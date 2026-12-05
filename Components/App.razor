@@ -19,7 +19,7 @@
     </script>
     <link rel="stylesheet" href="@Assets["app.css"]" />
     <link rel="icon" href="favicon.ico" sizes="32x32" />
-    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <link rel="icon" href="@Assets["icon.svg"]" type="image/svg+xml" />
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="apple-touch-icon" href="apple-touch-icon.png" />
     <meta name="theme-color" content="#0e1a1d" media="(prefers-color-scheme: dark)" />
@@ -36,6 +36,11 @@
     <script src="_framework/blazor.web.js"></script>
     <script>
         if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+        // The account menu closes on a click anywhere else, and after picking an item.
+        document.addEventListener("click", (e) => {
+            for (const m of document.querySelectorAll("details.user-menu[open]"))
+                if (!m.contains(e.target) || e.target.closest(".menu a")) m.open = false;
+        });
     </script>
 </body>
 </html>

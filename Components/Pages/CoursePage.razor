@@ -623,6 +623,11 @@ else
     {
         <div class="overview">
             <div class="overview-main">
+                @if (LessonText is { } text)
+                {
+                    <h2>@lesson!.Title</h2>
+                    <div class="md lesson-text">@CourseText(text)</div>
+                }
                 <h2>@L["About this course"]</h2>
                 @if (!string.IsNullOrWhiteSpace(course!.Author)) { <div class="muted">@L["By {0}", course.Author]</div> }
                 @if (!string.IsNullOrWhiteSpace(course.Description)) { <p class="description">@course.Description</p> }
@@ -847,6 +852,37 @@ else
     private string newComment = "";
     private bool commentAtTime = true;
 
+    // Text files that came with the course, shown in the lesson instead of only as downloads:
+    // "9. Create A Template.md" (the lesson's notes) and "9. Create A Template - Comments.md" (comments saved from the course website).
+    private Attachment? LessonText => lesson is null || lesson.Kind != LessonKind.Video ? null
+        : lesson.Attachments.FirstOrDefault(a => a.Extension == "md"
+            && Path.GetFileNameWithoutExtension(a.Name).Equals(Path.GetFileNameWithoutExtension(lesson.FullPath), StringComparison.OrdinalIgnoreCase));
+    private Attachment? SiteComments => lesson?.Attachments.FirstOrDefault(a => a.Extension == "md"
+        && Path.GetFileNameWithoutExtension(a.Name).EndsWith(" - Comments", StringComparison.OrdinalIgnoreCase));
+    private readonly Dictionary<string, MarkupString> _courseText = [];
+    private MarkupString CourseText(Attachment a)
+    {
+        if (_courseText.TryGetValue(a.Id, out var html)) return html;
+        string text;
+        try { text = a.SizeBytes > 512 * 1024 ? "" : File.ReadAllText(a.FullPath); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { text = ""; }
+        // Hidden notes such as "<!-- source URL -->" stay hidden (raw HTML is off, so they'd show as text).
+        text = System.Text.RegularExpressions.Regex.Replace(text, @"<!--.*?-->", "", System.Text.RegularExpressions.RegexOptions.Singleline);
+        string rendered = Md.Render(text).Value;
+        // Links to other files of the course ("../Guides/Part 9.md") open that lesson or file in Lyceum.
+        var dir = Path.GetDirectoryName(a.FullPath)!;
+        rendered = System.Text.RegularExpressions.Regex.Replace(rendered, @"href=""(?!https?:|mailto:|#)([^""]+)""", m =>
+        {
+            string full;
+            try { full = Path.GetFullPath(Path.Combine(dir, Uri.UnescapeDataString(System.Net.WebUtility.HtmlDecode(m.Groups[1].Value)).Split('#')[0])); }
+            catch (Exception ex) when (ex is ArgumentException or UriFormatException) { return m.Value; }
+            if (course!.AllLessons.FirstOrDefault(l => l.FullPath == full) is { } target) return $"href=\"course/{course.Id}/{target.Id}\"";
+            var file = course.AllLessons.SelectMany(l => l.Attachments).Concat(course.Sections.SelectMany(s => s.Files)).FirstOrDefault(f => f.FullPath == full);
+            return file is null ? "href=\"#\"" : $"href=\"{file.Url}\" target=\"_blank\"";
+        });
+        return _courseText[a.Id] = new MarkupString(rendered);
+    }
+
     private RenderFragment DiscussionTab() => __builder =>
     {
         <div class="notes discussion">
@@ -873,6 +909,11 @@ else
                 </div>
             }
             @if (comments.Count == 0) { <p class="muted">@L["No comments yet. Start the conversation!"]</p> }
+            @if (SiteComments is { } saved)
+            {
+                <h3 class="res-head">@L["From the course website"]</h3>
+                <div class="md site-comments">@CourseText(saved)</div>
+            }
             <div class="note-editor">
                 <textarea rows="3" maxlength="2000" placeholder="@L["Write a comment…"]" @bind="newComment" @bind:event="oninput"></textarea>
                 <div class="row">
