@@ -7,7 +7,8 @@
   <link rel="icon" href="favicon.ico" sizes="32x32" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <link rel="manifest" href="manifest.webmanifest" />
-  <meta name="theme-color" content="#0f1115" />
+  <meta name="theme-color" content="#0e1a1d" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#f3f8f9" media="(prefers-color-scheme: light)" />
   <script>
     try { const t = localStorage.getItem("lyceum.theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch {}
   </script>
@@ -20,10 +21,10 @@
     .dl-course h3 { font-size: 16px; margin-bottom: 8px; }
     .dl-item { display: grid; grid-template-columns: 112px 1fr auto; gap: 12px; align-items: center; padding: 8px; border-radius: 10px; cursor: pointer; }
     .dl-item:hover { background: var(--panel); }
-    .dl-item.current { background: rgba(139,108,255,.14); }
+    .dl-item.current { background: rgb(var(--accent-rgb) / .14); }
     .dl-item img { width: 112px; aspect-ratio: 16/9; object-fit: cover; border-radius: 6px; background: var(--panel-2); }
     .status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 4px 10px; border-radius: 999px; background: var(--panel-2); }
-    .status.offline { color: #ffc94d; }
+    .status.offline { color: var(--amber); }
   </style>
 </head>
 <body>
