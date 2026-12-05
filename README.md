@@ -266,6 +266,8 @@ Whisper runs on the CPU. On a modern desktop it processes about 10–20 minutes 
 
 Subtitle files you already have (`Lesson name.srt`/`.vtt` next to `Lesson name.mp4`) are used straight away and take priority over generated transcripts.
 
+**Where transcripts are saved:** next to the video, as `Lesson name.en.vtt` (the spoken language's code), so they travel with the course and other players find them. That needs the courses folder mounted writable: leave `:ro` off its volume. With a read-only folder they go to `/config/storage/transcripts` instead, as before. Lyceum marks the files it writes and never overwrites a subtitle file that came with the course. Translations always stay in `/config`.
+
 ## AI study tools
 
 The AI tools use the transcripts, so transcribe a course first. They work with any **OpenAI-compatible** server, for example:

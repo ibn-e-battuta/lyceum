@@ -514,7 +514,7 @@
         <section class="panel">
             <h2>@L["Storage"]</h2>
             <p class="muted tiny">@L["Thumbnails, converted videos, transcripts and speech models live in {0}.", Tools.DataDir]</p>
-            <p>@L["{0} thumbnails · {1} generated transcripts", thumbCount, transcriptCount]</p>
+            <p>@L["{0} thumbnails · {1} transcripts", thumbCount, transcriptCount]</p>
             <button class="btn ghost small" @onclick="ClearThumbs">@L["Clear thumbnails"]</button>
         </section>
     }
@@ -670,7 +670,7 @@
         users = await Users.ListAsync();
         indexed = await Transcripts.IndexedLessonCountAsync();
         thumbCount = Directory.EnumerateFiles(Tools.ThumbDir, "*.jpg").Count();
-        transcriptCount = Directory.EnumerateFiles(Tools.TranscriptDir, "*.vtt").Count();
+        transcriptCount = Transcripts.TranscriptCount();
         transcodeBytes = Transcoder.CacheBytes();
     }
 

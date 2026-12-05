@@ -36,6 +36,9 @@ public sealed partial class TranscriptService(
     private readonly ConcurrentDictionary<string, (long Ticks, IReadOnlyList<Cue> Cues)> _cueCache = new();
     private readonly SemaphoreSlim _indexLock = new(1, 1);
     private CancellationTokenSource? _currentJob;
+    // Transcripts written next to their videos since the last library scan, which hasn't picked them up yet.
+    private readonly ConcurrentDictionary<string, string> _sidecars = new();
+    private const string MadeByLyceum = "NOTE Made by Lyceum";
 
     public event Action? Changed;
     /// <summary>Raised when the queue empties, with the number of lessons finished since it last did.</summary>
@@ -50,15 +53,23 @@ public sealed partial class TranscriptService(
 
     public string GeneratedPath(Lesson lesson) => Path.Combine(tools.TranscriptDir, lesson.Id + ".vtt");
 
+    /// <summary>Where a new transcript goes next to its video: "03 Generics.mp4" gets "03 Generics.en.vtt".</summary>
+    public static string SidecarPath(Lesson lesson, string language) =>
+        Path.Combine(Path.GetDirectoryName(lesson.FullPath)!, Path.GetFileNameWithoutExtension(lesson.FullPath) + "." + language + ".vtt");
+
     /// <summary>The subtitle file for a lesson: one shipped next to the video wins over a generated one.</summary>
     public string? SubtitleFile(Lesson lesson)
     {
         if (lesson.SubtitlePath is not null && File.Exists(lesson.SubtitlePath)) return lesson.SubtitlePath;
+        if (_sidecars.TryGetValue(lesson.Id, out var sidecar) && File.Exists(sidecar)) return sidecar;
         var generated = GeneratedPath(lesson);
         return File.Exists(generated) ? generated : null;
     }
 
     public bool HasTranscript(Lesson lesson) => SubtitleFile(lesson) is not null;
+
+    /// <summary>Video lessons that have a transcript, shipped with the course or made by Lyceum.</summary>
+    public int TranscriptCount() => library.Courses.SelectMany(c => c.AllLessons).Count(l => l.Kind == LessonKind.Video && HasTranscript(l));
 
     public string TranslationPath(Lesson lesson, string language) => Path.Combine(tools.TranscriptDir, $"{lesson.Id}.{language}.vtt");
 
@@ -367,9 +378,7 @@ public sealed partial class TranscriptService(
             var outBase = Path.Combine(work, "out");
             await RunWhisperAsync(lesson, wav, outBase, language, translate: false, translate ? 0 : 0, translate ? 50 : 100,
                 l => detected ??= l, ct);
-            var target = GeneratedPath(lesson);
-            File.Move(outBase + ".vtt", target, overwrite: true);
-            await File.WriteAllTextAsync(target + ".lang", detected ?? "en", ct);
+            var target = await SaveTranscriptAsync(lesson, outBase + ".vtt", detected ?? "en", ct);
 
             if (translate && detected is not null && detected != "en")
             {
@@ -383,6 +392,52 @@ public sealed partial class TranscriptService(
         {
             try { Directory.Delete(work, recursive: true); } catch { /* temp cleanup */ }
         }
+    }
+
+    /// <summary>
+    /// Saves a new transcript next to its video ("03 Generics.en.vtt"), so it travels with the course and other players
+    /// find it too. It goes to Lyceum's data folder instead when the course folder can't be written (a read-only mount),
+    /// or when a subtitle file that came with the course already has that name: Lyceum never overwrites those.
+    /// </summary>
+    private async Task<string> SaveTranscriptAsync(Lesson lesson, string made, string language, CancellationToken ct)
+    {
+        var text = await File.ReadAllTextAsync(made, ct);
+        if (text.StartsWith("WEBVTT", StringComparison.Ordinal))
+            text = "WEBVTT\n\n" + MadeByLyceum + " (whisper.cpp)" + text["WEBVTT".Length..];
+
+        var sidecar = SidecarPath(lesson, language);
+        if (!File.Exists(sidecar) || IsMadeByLyceum(sidecar))
+        {
+            try
+            {
+                await File.WriteAllTextAsync(sidecar, text, ct);
+                _sidecars[lesson.Id] = sidecar;
+                // One transcript per lesson: drop a copy an earlier run left in the data folder.
+                foreach (var old in new[] { GeneratedPath(lesson), GeneratedPath(lesson) + ".lang" })
+                    try { File.Delete(old); } catch (IOException) { }
+                return sidecar;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                logger.LogInformation("Can't write {File} ({Reason}), so the transcript stays in Lyceum's data folder", sidecar, ex.Message);
+            }
+        }
+        var target = GeneratedPath(lesson);
+        await File.WriteAllTextAsync(target, text, ct);
+        await File.WriteAllTextAsync(target + ".lang", language, ct);
+        return target;
+    }
+
+    private static bool IsMadeByLyceum(string file)
+    {
+        try
+        {
+            using var reader = new StreamReader(file);
+            var head = new char[256];
+            var n = reader.ReadBlock(head, 0, head.Length);
+            return new string(head, 0, n).Contains(MadeByLyceum, StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
     private async Task RunWhisperAsync(Lesson lesson, string wav, string outBase, string language, bool translate,
