@@ -502,7 +502,8 @@ public sealed partial class CourseLibrary(
             .Where(f => !Path.GetFileName(f).StartsWith('.') && !SkipFiles.Contains(Path.GetFileName(f)))
             .OrderBy(f => Path.GetFileName(f), NaturalComparer.Instance)
             .ToList();
-        var videos = all.Where(f => VideoExt.Contains(Path.GetExtension(f))).ToList();
+        var videos = all.Where(IsVideoFile).ToList();
+        var videoSet = new HashSet<string>(videos, StringComparer.Ordinal);
         var stems = videos.Select(v => Path.GetFileNameWithoutExtension(v)).OrderByDescending(s => s.Length).ToList();
 
         // Anything (other than subtitles) whose name starts with a video's name belongs to that video:
@@ -537,7 +538,7 @@ public sealed partial class CourseLibrary(
         foreach (var f in all)
         {
             var ext = Path.GetExtension(f);
-            if (VideoExt.Contains(ext)) { lessonFiles.Add(f); continue; }
+            if (videoSet.Contains(f)) { lessonFiles.Add(f); continue; }
             if (SubtitleExt.Contains(ext)) { subtitles.Add(f); continue; }
             var owner = OwnerStem(f);
             if (owner is not null)
@@ -554,7 +555,7 @@ public sealed partial class CourseLibrary(
         {
             var f = lessonFiles[i];
             var info = new FileInfo(f);
-            var kind = VideoExt.Contains(info.Extension) ? LessonKind.Video : LessonKind.Article;
+            var kind = videoSet.Contains(f) ? LessonKind.Video : LessonKind.Article;
             var rel = lib.KeyPrefix + Path.GetRelativePath(lib.Root, f);
             double? duration = kind == LessonKind.Video
                 ? _durationCache.GetOrAdd($"{f}|{info.Length}|{info.LastWriteTimeUtc.Ticks}", _ => Mp4Duration.TryRead(f) ?? probe.Duration(f))
@@ -576,6 +577,29 @@ public sealed partial class CourseLibrary(
             };
         });
         return ([.. result], looseFiles);
+    }
+
+    /// <summary>
+    /// A video by its extension, except ".ts": that is also TypeScript source, so it counts only when the file
+    /// really is an MPEG transport stream (sync byte 0x47 every 188 bytes, or every 192 in the M2TS variant).
+    /// </summary>
+    private static bool IsVideoFile(string path)
+    {
+        var ext = Path.GetExtension(path);
+        if (!VideoExt.Contains(ext)) return false;
+        if (!ext.Equals(".ts", StringComparison.OrdinalIgnoreCase)) return true;
+        try
+        {
+            Span<byte> head = stackalloc byte[197];
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1);
+            var n = fs.ReadAtLeast(head, head.Length, throwOnEndOfStream: false);
+            return (n > 188 && head[0] == 0x47 && head[188] == 0x47)
+                || (n > 196 && head[4] == 0x47 && head[196] == 0x47);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     private static Attachment MakeAttachment(LibraryInfo lib, string file)
