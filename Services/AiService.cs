@@ -56,7 +56,11 @@ public sealed partial class AiService(
         return (http, cfg);
     }
 
-    public async Task<string> CompleteAsync(IEnumerable<ChatTurn> messages, bool json = false, CancellationToken ct = default)
+    /// <param name="maxTokens">
+    /// The longest answer to accept. Small local models sometimes repeat themselves without end; without a cap that
+    /// keeps the GPU at full power until the request times out.
+    /// </param>
+    public async Task<string> CompleteAsync(IEnumerable<ChatTurn> messages, bool json = false, CancellationToken ct = default, int maxTokens = 2000)
     {
         var (http, cfg) = await ClientAsync();
         using (http)
@@ -66,6 +70,7 @@ public sealed partial class AiService(
                 ["model"] = cfg.Model,
                 ["messages"] = new JsonArray(messages.Select(m => (JsonNode)new JsonObject { ["role"] = m.Role, ["content"] = m.Content }).ToArray()),
                 ["temperature"] = 0.3,
+                ["max_tokens"] = maxTokens,
                 ["stream"] = false,
             };
             if (json) body["response_format"] = new JsonObject { ["type"] = "json_object" };
@@ -95,6 +100,7 @@ public sealed partial class AiService(
                 ["model"] = cfg.Model,
                 ["messages"] = new JsonArray(messages.Select(m => (JsonNode)new JsonObject { ["role"] = m.Role, ["content"] = m.Content }).ToArray()),
                 ["temperature"] = 0.3,
+                ["max_tokens"] = 2000,
                 ["stream"] = true,
             };
             using var req = new HttpRequestMessage(HttpMethod.Post, "chat/completions") { Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json") };
@@ -150,11 +156,16 @@ public sealed partial class AiService(
         return sb.ToString();
     }
 
+    // Condensed long lessons, so the summary, quiz and flashcards of one lesson condense it once, not three times.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _condensed = new();
+
     /// <summary>Long lessons are summarised in parts first, then the parts are combined.</summary>
     private async Task<string> FitTranscriptAsync(Lesson lesson, CancellationToken ct)
     {
         var text = TranscriptText(lesson);
         if (text.Length <= MaxTranscriptChars) return text;
+        var key = $"{lesson.RelativePath}|{text.Length}|{text.GetHashCode()}";
+        if (_condensed.TryGetValue(key, out var done)) return done;
         var parts = new List<string>();
         for (var i = 0; i < text.Length; i += MaxTranscriptChars)
         {
@@ -162,9 +173,10 @@ public sealed partial class AiService(
             parts.Add(await CompleteAsync([
                 new("system", "You condense lessons (lecture transcripts or written pages). Keep every concrete fact, definition, example, command and number."),
                 new("user", "Condense this part of a lesson into detailed notes:\n\n" + chunk),
-            ], ct: ct));
+            ], ct: ct, maxTokens: 1200));
         }
-        return string.Join("\n\n", parts);
+        if (_condensed.Count > 32) _condensed.Clear();
+        return _condensed[key] = string.Join("\n\n", parts);
     }
 
     private async Task<string?> CachedAsync(Lesson lesson, string kind)
@@ -212,7 +224,7 @@ public sealed partial class AiService(
                 Lesson text:
                 {text}
                 """),
-        ], ct: ct);
+        ], ct: ct, maxTokens: 1000);
         await StoreAsync(lesson, "summary", summary.Trim());
         return summary.Trim();
     }
@@ -237,7 +249,7 @@ public sealed partial class AiService(
                 Lesson text:
                 {{text}}
                 """),
-        ], json: true, ct);
+        ], json: true, ct, maxTokens: 1600);
         var node = ParseJson(raw);
         var list = (node?["questions"] as JsonArray ?? [])
             .Select(q => new QuizQuestion(
@@ -272,7 +284,7 @@ public sealed partial class AiService(
                 Lesson text:
                 {{text}}
                 """),
-        ], json: true, ct);
+        ], json: true, ct, maxTokens: 1600);
         var cards = (ParseJson(raw)?["cards"] as JsonArray ?? [])
             .Select(c => new Flashcard(c?["front"]?.ToString().Trim() ?? "", c?["back"]?.ToString().Trim() ?? ""))
             .Where(c => c.Front.Length > 0 && c.Back.Length > 0)

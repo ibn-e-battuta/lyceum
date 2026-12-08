@@ -1,131 +1,157 @@
 using System.Collections.Concurrent;
 using System.Threading.Channels;
-using Lyceum.Data;
-using Microsoft.EntityFrameworkCore;
 
 namespace Lyceum.Services;
 
 /// <summary>
-/// Writes the summary, quiz and flashcards of every lesson of a course in the background, so they are ready
-/// when someone opens the Study tab. Courses are queued when someone starts one (if the AI setting allows it)
-/// or by an admin. One lesson at a time; it waits while anyone is asking the AI a question.
+/// Writes the summaries, quizzes and flashcards of one lesson or a whole course in the background, when an admin
+/// asks for it and only for as long as they chose: the AI keeps the GPU (and the fans) at full power, so nothing
+/// starts on its own. One job at a time, one lesson at a time; it waits while anyone is asking the AI a question.
+/// Something the model can't finish in a few minutes is skipped, not the whole job.
 /// </summary>
-public sealed class StudyPrep(
-    AiService ai,
-    AppSettingsService settings,
-    CourseLibrary library,
-    IDbContextFactory<ProgressDb> dbFactory,
-    ILogger<StudyPrep> logger) : BackgroundService
+public sealed class StudyPrep(AiService ai, CourseLibrary library, ILogger<StudyPrep> logger) : BackgroundService
 {
-    public sealed record Progress(int Done, int Total, bool Running);
+    /// <param name="Lesson">Title of the one lesson being prepared, or null for the whole course.</param>
+    /// <param name="Until">When it stops (server time); null while it waits for another job.</param>
+    public sealed record Progress(int Done, int Total, bool Running, string? Lesson, DateTime? Until);
 
-    private readonly Channel<string> _queue = Channel.CreateUnbounded<string>();
+    /// <summary>How long a job may run, for the drop-down.</summary>
+    public static readonly TimeSpan[] Durations =
+        [TimeSpan.FromMinutes(15), TimeSpan.FromMinutes(30), TimeSpan.FromHours(1), TimeSpan.FromHours(2), TimeSpan.FromHours(4)];
+
+    /// <summary>The longest one summary, quiz or flashcard set may take before it is skipped.</summary>
+    private static readonly TimeSpan ItemLimit = TimeSpan.FromMinutes(5);
+    private static readonly string[] Kinds = ["summary", "quiz", "flashcards"];
+
+    private sealed record Job(string CoursePath, string? LessonPath, TimeSpan Duration, CancellationTokenSource Stop);
+
+    private readonly Channel<Job> _queue = Channel.CreateUnbounded<Job>();
+    private readonly ConcurrentDictionary<string, Job> _jobs = new();         // by course: queued or running
     private readonly ConcurrentDictionary<string, Progress> _status = new();
+    private readonly ConcurrentDictionary<string, byte> _skipped = new();     // lesson|kind the model couldn't do; retried after a restart
 
     /// <summary>Raised when a course's progress changes (to refresh pages that show it).</summary>
     public event Action<string>? Changed;
 
-    /// <summary>Queued or running preparation for this course, or null.</summary>
+    /// <summary>Queued or running preparation in this course, or null.</summary>
     public Progress? StatusOf(Course course) => _status.GetValueOrDefault(course.FolderName);
 
-    /// <summary>Called when someone starts a course: prepares it if the AI setting asks for that.</summary>
-    public async Task CourseStartedAsync(Course course)
+    /// <summary>Prepares one lesson (or, with no lesson, the whole course) for at most <paramref name="duration"/>.</summary>
+    /// <returns>False when something in this course is already queued or running.</returns>
+    public bool Start(Course course, Lesson? lesson, TimeSpan duration)
     {
-        var cfg = await settings.GetAsync<AiSettings>();
-        if (cfg.Enabled && cfg.PrepareCourses) Enqueue(course);
-    }
-
-    public bool Enqueue(Course course)
-    {
-        // The real count (lessons with text) is known once it starts; reading every page here would slow the request down.
-        if (!_status.TryAdd(course.FolderName, new Progress(0, course.LessonCount, false))) return false;
-        _queue.Writer.TryWrite(course.FolderName);
+        var job = new Job(course.FolderName, lesson?.RelativePath, duration, new CancellationTokenSource());
+        if (!_jobs.TryAdd(course.FolderName, job)) return false;
+        _status[course.FolderName] = new Progress(0, lesson is null ? course.LessonCount : 1, false, lesson?.Title, null);
+        _queue.Writer.TryWrite(job);
         Changed?.Invoke(course.FolderName);
         return true;
     }
 
+    /// <summary>Stops the course's job: the lesson being written is dropped, finished ones are kept.</summary>
+    public void Stop(Course course)
+    {
+        if (!_jobs.TryGetValue(course.FolderName, out var job)) return;
+        try { job.Stop.Cancel(); } catch (ObjectDisposedException) { /* it just finished */ }
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
-        // After a restart, carry on with courses started in the last two weeks (lessons already done are skipped quickly).
-        _ = Task.Run(async () =>
+        await foreach (var job in _queue.Reader.ReadAllAsync(stop))
         {
             try
             {
-                await Task.Delay(TimeSpan.FromMinutes(2), stop);
-                var cfg = await settings.GetAsync<AiSettings>();
-                if (!cfg.Enabled || !cfg.PrepareCourses) return;
-                await using var db = await dbFactory.CreateDbContextAsync(stop);
-                var since = DateTime.UtcNow.AddDays(-14);
-                var recent = await db.Activity.AsNoTracking().Where(a => a.Type == ActivityType.CourseStarted && a.CreatedAt > since)
-                    .Select(a => a.CoursePath).Distinct().ToListAsync(stop);
-                foreach (var path in recent)
-                    if (library.GetCourseByFolder(path) is { } c) Enqueue(c);
+                if (!job.Stop.IsCancellationRequested) await RunAsync(job, stop);
             }
-            catch (OperationCanceledException) { }
-            catch (Exception ex) { logger.LogWarning(ex, "Could not resume preparing courses"); }
-        }, stop);
-
-        await foreach (var path in _queue.Reader.ReadAllAsync(stop))
-        {
-            try { await PrepareAsync(path, stop); }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
-            catch (Exception ex) { logger.LogWarning(ex, "Preparing study tools for {Course} failed", path); }
+            catch (Exception ex) { logger.LogWarning(ex, "Preparing study tools in {Course} failed", job.CoursePath); }
             finally
             {
-                _status.TryRemove(path, out _);
-                Changed?.Invoke(path);
+                _jobs.TryRemove(job.CoursePath, out _);
+                _status.TryRemove(job.CoursePath, out _);
+                job.Stop.Dispose();
+                Changed?.Invoke(job.CoursePath);
             }
         }
     }
 
-    private async Task PrepareAsync(string path, CancellationToken stop)
+    private async Task RunAsync(Job job, CancellationToken appStop)
     {
-        if (library.GetCourseByFolder(path) is not { } course) return;
-        var lessons = course.AllLessons.Where(ai.HasLessonText).ToList();
+        if (library.GetCourseByFolder(job.CoursePath) is not { } course) return;
+        var lessons = (job.LessonPath is null ? course.AllLessons : course.AllLessons.Where(l => l.RelativePath == job.LessonPath))
+            .Where(ai.HasLessonText).ToList();
+        var until = DateTime.Now + job.Duration;
+        using var run = CancellationTokenSource.CreateLinkedTokenSource(appStop, job.Stop.Token);
+        run.CancelAfter(job.Duration);
         var done = 0;
         var written = 0;
-        void Report(bool running)
+        var skipped = 0;
+        var lessonTitle = job.LessonPath is null ? null : lessons.FirstOrDefault()?.Title;
+        void Report()
         {
-            _status[path] = new Progress(done, lessons.Count, running);
-            Changed?.Invoke(path);
+            _status[job.CoursePath] = new Progress(done, lessons.Count, true, lessonTitle, until);
+            Changed?.Invoke(job.CoursePath);
         }
-        Report(true);
-        // Search by meaning first, so the course's first question is quick.
-        await ai.IndexCourseAsync(course, stop);
-        foreach (var lesson in lessons)
+        Report();
+        try
         {
-            var cfg = await settings.GetAsync<AiSettings>();
-            if (!cfg.Enabled) return;
-            foreach (var kind in new[] { "summary", "quiz", "flashcards" })
+            // Search by meaning first, so the course's first question is quick.
+            if (job.LessonPath is null) await ai.IndexCourseAsync(course, run.Token);
+            foreach (var lesson in lessons)
             {
-                // Someone is waiting for an answer: let them go first.
-                while (ai.ActiveChats > 0) await Task.Delay(TimeSpan.FromSeconds(2), stop);
-                try
+                if (!await ai.IsEnabledAsync()) return;
+                foreach (var kind in Kinds)
                 {
-                    var cached = kind switch
+                    if (_skipped.ContainsKey(lesson.RelativePath + "|" + kind)) continue;
+                    // Someone is waiting for an answer: let them go first.
+                    while (ai.ActiveChats > 0) await Task.Delay(TimeSpan.FromSeconds(2), run.Token);
+                    using var item = CancellationTokenSource.CreateLinkedTokenSource(run.Token);
+                    item.CancelAfter(ItemLimit);
+                    try
                     {
-                        "summary" => await ai.CachedSummaryAsync(lesson) is not null,
-                        "quiz" => await ai.CachedQuizAsync(lesson) is { Count: > 0 },
-                        _ => await ai.CachedFlashcardsAsync(lesson) is { Count: > 0 },
-                    };
-                    if (cached) continue;
-                    switch (kind)
-                    {
-                        case "summary": await ai.SummaryAsync(lesson, stop); break;
-                        case "quiz": await ai.QuizAsync(lesson, stop); break;
-                        default: await ai.FlashcardsAsync(lesson, stop); break;
+                        var cached = kind switch
+                        {
+                            "summary" => await ai.CachedSummaryAsync(lesson) is not null,
+                            "quiz" => await ai.CachedQuizAsync(lesson) is { Count: > 0 },
+                            _ => await ai.CachedFlashcardsAsync(lesson) is { Count: > 0 },
+                        };
+                        if (cached) continue;
+                        switch (kind)
+                        {
+                            case "summary": await ai.SummaryAsync(lesson, item.Token); break;
+                            case "quiz": await ai.QuizAsync(lesson, item.Token); break;
+                            default: await ai.FlashcardsAsync(lesson, item.Token); break;
+                        }
+                        written++;
                     }
-                    written++;
+                    catch (HttpRequestException ex) when (!run.IsCancellationRequested)
+                    {
+                        // The AI server can't be reached: stop instead of failing every lesson.
+                        logger.LogWarning("Stopped preparing {Course}: the AI server can't be reached ({Error})", course.Title, ex.Message);
+                        return;
+                    }
+                    catch (Exception ex) when (!run.IsCancellationRequested)
+                    {
+                        // Too slow, or unusable JSON from a small model: skip this one; it can still be asked for by hand.
+                        _skipped[lesson.RelativePath + "|" + kind] = 0;
+                        skipped++;
+                        var why = ex is OperationCanceledException ? $"took longer than {ItemLimit.TotalMinutes:0} minutes" : ex.Message;
+                        logger.LogInformation("Skipped the {Kind} of {Lesson}: {Error}", kind, lesson.Title, why);
+                    }
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    // A small model sometimes returns unusable JSON: skip it, someone can still ask for it by hand.
-                    logger.LogInformation("Skipped the {Kind} of {Lesson}: {Error}", kind, lesson.Title, ex.Message);
-                }
+                done++;
+                Report();
             }
-            done++;
-            Report(true);
         }
-        if (written > 0) logger.LogInformation("Prepared {Count} study tools for {Course}", written, course.Title);
+        catch (OperationCanceledException) when (!appStop.IsCancellationRequested)
+        {
+            logger.LogInformation("Stopped preparing {Course}: {Why}", course.Title, job.Stop.IsCancellationRequested ? "stopped by hand" : "time is up");
+        }
+        finally
+        {
+            if (written + skipped > 0)
+                logger.LogInformation("Prepared {Count} study tools in {Course} ({Done} of {Total} lessons, {Skipped} skipped)",
+                    written, course.Title, done, lessons.Count, skipped);
+        }
     }
 }

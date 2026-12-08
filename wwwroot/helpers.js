@@ -7,12 +7,6 @@ function loadScript(src) {
     document.head.appendChild(s);
   }));
 }
-function loadCss(id, href) {
-  if (document.getElementById(id)) return;
-  const l = document.createElement("link");
-  l.id = id; l.rel = "stylesheet"; l.href = href;
-  document.head.appendChild(l);
-}
 
 export async function renderQr(id, text) {
   await loadScript("https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js");
@@ -23,7 +17,7 @@ export async function renderQr(id, text) {
 }
 
 export async function highlight(id) {
-  loadCss("hljs-css", "https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css");
+  // Colours come from app.css (design tokens), so code reads well in light and dark.
   await loadScript("https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js");
   const el = document.getElementById(id);
   if (!el || !window.hljs) return;

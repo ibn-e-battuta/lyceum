@@ -591,6 +591,9 @@ button.link { background: none; border: 0; color: var(--accent-2); cursor: point
 .ask-form { flex-wrap: nowrap; margin-top: var(--sp-3); }
 .ask-form input { flex: 1; }
 .ai-note { display: flex; align-items: center; gap: var(--sp-2); margin: var(--sp-2) 0 0; }
+.prep-start, .prep-status { gap: var(--sp-2); }
+.prep-start .prep-duration { height: var(--control-h-sm); width: auto; font-size: var(--fs-sm); }
+.prep-start + .muted { margin-top: calc(-1 * var(--sp-2)); }
 .ask-quote { display: flex; gap: var(--sp-2); align-items: flex-start; margin-top: var(--sp-3); }
 .ask-quote blockquote {
   flex: 1; margin: 0; padding: var(--sp-2) var(--sp-3); border-left: 3px solid var(--accent); background: var(--panel-2);
@@ -779,7 +782,19 @@ button.link { background: none; border: 0; color: var(--accent-2); cursor: point
 }
 .code-view pre { margin: 0; padding: var(--sp-4) var(--sp-6); font: var(--fs-sm)/1.55 var(--font-mono); tab-size: 4; }
 .code-view pre code { background: none; padding: 0; font: inherit; }
-.code-view pre code.hljs { background: transparent; padding: 0; }
+.code-view pre code.hljs { background: transparent; padding: 0; color: var(--text); }
+/* Syntax colours for highlight.js, from tokens.css (readable in light and dark). */
+.hljs-keyword, .hljs-meta .hljs-keyword, .hljs-template-tag, .hljs-template-variable, .hljs-variable.language_, .hljs-selector-pseudo { color: var(--code-keyword); }
+.hljs-string, .hljs-regexp, .hljs-meta .hljs-string, .hljs-char.escape_ { color: var(--code-string); }
+.hljs-title, .hljs-title.class_, .hljs-title.function_, .hljs-title.class_.inherited__ { color: var(--code-title); }
+.hljs-type, .hljs-built_in, .hljs-variable, .hljs-params .hljs-type, .hljs-property { color: var(--code-type); }
+.hljs-number, .hljs-literal, .hljs-attr, .hljs-attribute, .hljs-symbol, .hljs-operator, .hljs-selector-attr, .hljs-selector-class, .hljs-selector-id { color: var(--code-number); }
+.hljs-name, .hljs-selector-tag, .hljs-quote, .hljs-section, .hljs-bullet { color: var(--code-tag); }
+.hljs-comment, .hljs-code, .hljs-formula, .hljs-meta, .hljs-doctag { color: var(--code-comment); }
+.hljs-comment { font-style: italic; }
+.hljs-section, .hljs-title.function_ { font-weight: 600; }
+.hljs-addition { color: var(--good); background: var(--good-tint); }
+.hljs-deletion { color: var(--bad); background: var(--bad-bg); }
 
 /* ---------- Sign-in pages ---------- */
 .auth { min-height: 100vh; display: grid; place-items: center; padding: var(--sp-6) var(--sp-4); }

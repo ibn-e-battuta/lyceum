@@ -96,7 +96,6 @@ public sealed class ProgressService(IDbContextFactory<ProgressDb> dbFactory, ISe
         if (started)
         {
             await Activity.RecordAsync(userId, ActivityType.CourseStarted, course);
-            await services.GetRequiredService<StudyPrep>().CourseStartedAsync(course);
         }
         if (!lessonCompleted) return;
         await Activity.RecordAsync(userId, ActivityType.LessonCompleted, course, lesson);

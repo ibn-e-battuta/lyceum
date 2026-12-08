@@ -35,8 +35,6 @@ public sealed record AiSettings
     public string Model { get; init; } = "llama3.2";
     /// <summary>Embedding model for "ask this course" search by meaning, e.g. nomic-embed-text. Empty = keywords only.</summary>
     public string? EmbeddingModel { get; init; }
-    /// <summary>When someone starts a course, write the summary, quiz and flashcards of its lessons in the background.</summary>
-    public bool PrepareCourses { get; init; } = true;
 }
 
 public sealed record NotificationTarget

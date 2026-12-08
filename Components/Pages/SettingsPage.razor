@@ -376,8 +376,6 @@
                 <label class="field"><span>@L["Embedding model (for search by meaning)"]</span><input @bind="aiEmbedding" placeholder="nomic-embed-text" /></label>
                 <label class="field"><span>@L["API key (if needed)"]</span><input type="password" @bind="aiKey" autocomplete="off" placeholder="@(string.IsNullOrEmpty(ai.ApiKey) ? "" : "••••••••")" /></label>
             </div>
-            <label class="toggle"><input type="checkbox" @bind="aiPrepare" /> @L["When someone starts a course, write its summaries, quizzes and flashcards in the background"]</label>
-            <p class="muted tiny">@L["One lesson at a time, pausing while anyone is asking a question. Lessons need text first: a transcript or a reading page."]</p>
             <div class="row">
                 <button class="btn primary small" @onclick="SaveAi">@L["Save"]</button>
                 <button class="btn ghost small" @onclick="TestAi" disabled="@testingAi">@(testingAi ? L["Testing…"] : L["Test connection"])</button>
@@ -604,7 +602,6 @@
     private string aiBaseUrl = "", aiModel = "", aiKey = "";
     private bool aiOn;
     private string aiEmbedding = "";
-    private bool aiPrepare = true;
     private string? aiMessage;
     private bool aiFailed, testingAi;
 
@@ -657,7 +654,6 @@
             aiBaseUrl = ai.BaseUrl;
             aiOn = ai.Enabled;
             aiEmbedding = ai.EmbeddingModel ?? "";
-            aiPrepare = ai.PrepareCourses;
             aiModel = ai.Model;
             notify = await AppSettings.GetAsync<NotificationSettings>();
             var b = await AppSettings.GetAsync<BackupSettings>();
@@ -1046,7 +1042,6 @@
         ai = ai with
         {
             Enabled = aiOn,
-            PrepareCourses = aiPrepare,
             EmbeddingModel = string.IsNullOrWhiteSpace(aiEmbedding) ? null : aiEmbedding.Trim(),
             BaseUrl = string.IsNullOrWhiteSpace(aiBaseUrl) ? "http://localhost:11434/v1" : aiBaseUrl.Trim().TrimEnd('/'),
             Model = string.IsNullOrWhiteSpace(aiModel) ? "llama3.2" : aiModel.Trim(),

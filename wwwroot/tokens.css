@@ -61,6 +61,15 @@
   --cert-seal-to:   #a8822c;
   --cert-brand:     #0b7a7d;
 
+  /* ---- colour: code (syntax highlighting in the code browser) ---- */
+  --code-keyword:  light-dark(#cf222e, #ff7b72);
+  --code-string:   light-dark(#0a3069, #a5d6ff);
+  --code-title:    light-dark(#8250df, #d2a8ff);
+  --code-type:     light-dark(#953800, #ffa657);
+  --code-number:   light-dark(#0550ae, #79c0ff);
+  --code-tag:      light-dark(#116329, #7ee787);
+  --code-comment:  light-dark(#6e7781, #8b949e);
+
   /* ---- shadows ---- */
   --shadow-color: light-dark(rgb(16 40 48 / .16), rgb(0 0 0 / .45));
   --shadow-sm: 0 2px 6px var(--shadow-color);

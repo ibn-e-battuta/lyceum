@@ -1093,7 +1093,7 @@ else
                     <p data-s="@c.Start.ToString(System.Globalization.CultureInfo.InvariantCulture)"><span class="stamp">@Format.Clock(Math.Max(c.Start, 0.5))</span> @c.Text</p>
                 }
             </div>
-            @if (aiEnabled)
+            @if (aiEnabled && IsAdmin)
             {
                 <div class="row translate-row">
                     <span class="muted tiny">@L["Translate captions with AI:"]</span>
@@ -1156,7 +1156,7 @@ else
 
     private async Task TranslateCaptions()
     {
-        if (lesson is null || translateTo == "") return;
+        if (lesson is null || translateTo == "" || !IsAdmin) return;
         var target = lesson;
         var lang = translateTo;
         translateError = null;
@@ -1289,9 +1289,12 @@ else
 
     private void StopAsk() => askCts?.Cancel();
 
-    private void PrepareCourse()
+    private int prepMinutes = 60;
+
+    private void StartPrep(bool wholeCourse)
     {
-        if (course is not null && IsAdmin) Prep.Enqueue(course);
+        if (course is null || !IsAdmin || (!wholeCourse && lesson is null)) return;
+        Prep.Start(course, wholeCourse ? null : lesson, TimeSpan.FromMinutes(prepMinutes));
     }
 
     private void OnPrepChanged(string coursePath)
@@ -1473,42 +1476,73 @@ else
                 }
             </section>
 
-            @if (!hasText)
+            @if (!hasText && IsAdmin)
             {
                 <p class="muted">@(lesson.Kind == LessonKind.Video
                     ? L["Summary, quiz and flashcards for this lesson need its transcript first (see the Transcript tab)."]
                     : L["This lesson has no text the AI can read (PDFs and other files aren't read yet)."])</p>
             }
-            else
+            else if (hasText && (IsAdmin || summary is not null || quiz is not null || cards is not null))
             {
+                @* Learners only see what an admin had the AI write; writing it is an admin's job (it keeps the GPU busy). *@
                 <p class="muted tiny ai-note"><Icon Name="circle-alert" /> @L["Summaries, quizzes and flashcards are written by AI and can contain mistakes."]</p>
-                @if (course is not null && Prep.StatusOf(course) is { } prep)
+                @if (IsAdmin && course is not null && Prep.StatusOf(course) is { } prep)
                 {
-                    <p class="muted tiny prep-status" role="status">
-                        @if (prep.Running) { <span class="dots"><i></i><i></i><i></i></span> @L["Preparing summaries, quizzes and flashcards for this course: {0} of {1} lessons", prep.Done, prep.Total] }
-                        else { @L["This course is waiting to have its study tools prepared."] }
-                    </p>
+                    <div class="prep-status row" role="status">
+                        <span class="muted tiny">
+                            @if (!prep.Running) { @L["Waiting for another course to finish preparing."] }
+                            else if (prep.Lesson is not null) { <span class="dots"><i></i><i></i><i></i></span> @L["Writing the summary, quiz and flashcards of “{0}”", prep.Lesson] }
+                            else { <span class="dots"><i></i><i></i><i></i></span> @L["Preparing this course: {0} of {1} lessons", prep.Done, prep.Total] }
+                            @if (prep.Until is { } until) { <text> · @L["stops at {0}", until.ToString("HH:mm")]</text> }
+                        </span>
+                        @if (IsAdmin)
+                        {
+                            <button class="btn ghost small" @onclick="() => Prep.Stop(course!)"><Icon Name="square" /> @L["Stop"]</button>
+                        }
+                    </div>
                 }
-                else if (IsAdmin && course is not null)
+                else if (IsAdmin && course is not null && lesson is not null)
                 {
-                    <button class="btn ghost small" title="@L["Write the summary, quiz and flashcards of every lesson in the background, one at a time"]" @onclick="PrepareCourse"><Icon Name="sparkles" /> @L["Prepare the whole course"]</button>
+                    <div class="prep-start row">
+                        <span class="muted tiny">@L["Prepare with AI for at most"]</span>
+                        <select class="prep-duration" @bind="prepMinutes" aria-label="@L["How long it may run"]">
+                            @foreach (var d in StudyPrep.Durations)
+                            {
+                                <option value="@((int)d.TotalMinutes)">@(d.TotalMinutes < 60 ? L["{0} min", d.TotalMinutes] : d.TotalHours == 1 ? L["1 hour"] : L["{0} hours", d.TotalHours])</option>
+                            }
+                        </select>
+                        <button class="btn ghost small" title="@L["Write this lesson's summary, quiz and flashcards in the background"]" @onclick="() => StartPrep(wholeCourse: false)"><Icon Name="sparkles" /> @L["This lesson"]</button>
+                        <button class="btn ghost small" title="@L["Write the summary, quiz and flashcards of every lesson, one at a time, until the time is up"]" @onclick="() => StartPrep(wholeCourse: true)"><Icon Name="layers" /> @L["Whole course"]</button>
+                    </div>
+                    <p class="muted tiny">@L["This keeps the AI server's GPU busy, and its fans loud, while it runs. It stops when the time is up; finished lessons are kept."]</p>
                 }
+                @if (IsAdmin || summary is not null)
+                {
                 <section class="panel">
                     <div class="study-head">
                         <h3><Icon Name="notebook-pen" /> @L["Summary"]</h3>
-                        <button class="btn ghost small" disabled="@(studyBusy is not null)" @onclick='() => RunStudy("summary", regenerate: summary is not null)'>
-                            @(studyBusy == "summary" ? L["Writing…"] : summary is null ? L["Summarize this lesson"] : L["Regenerate"])
-                        </button>
+                        @if (IsAdmin)
+                        {
+                            <button class="btn ghost small" disabled="@(studyBusy is not null)" @onclick='() => RunStudy("summary", regenerate: summary is not null)'>
+                                @(studyBusy == "summary" ? L["Writing…"] : summary is null ? L["Summarize this lesson"] : L["Regenerate"])
+                            </button>
+                        }
                     </div>
                     @if (summary is not null) { <div class="md">@Md.Render(summary)</div> }
                 </section>
+                }
 
+                @if (IsAdmin || quiz is not null)
+                {
                 <section class="panel">
                     <div class="study-head">
                         <h3><Icon Name="circle-help" /> @L["Quiz"]</h3>
-                        <button class="btn ghost small" disabled="@(studyBusy is not null)" @onclick='() => RunStudy("quiz", regenerate: quiz is not null)'>
-                            @(studyBusy == "quiz" ? L["Writing questions…"] : quiz is null ? L["Quiz me"] : L["New questions"])
-                        </button>
+                        @if (IsAdmin)
+                        {
+                            <button class="btn ghost small" disabled="@(studyBusy is not null)" @onclick='() => RunStudy("quiz", regenerate: quiz is not null)'>
+                                @(studyBusy == "quiz" ? L["Writing questions…"] : quiz is null ? L["Quiz me"] : L["New questions"])
+                            </button>
+                        }
                     </div>
                     @if (quiz is not null)
                     {
@@ -1540,15 +1574,21 @@ else
                         </div>
                     }
                 </section>
+                }
 
+                @if (IsAdmin || cards is not null)
+                {
                 <section class="panel">
                     <div class="study-head">
                         <h3><Icon Name="layers" /> @L["Flashcards"]</h3>
                         @if (cards is not null && !IsGuest) { <button class="btn ghost small" @onclick="AddCardsToDeck"><Icon Name="plus" /> @L["Add to my review deck"]</button> }
-                        @if (cards is not null) { <a class="btn ghost small" href="@($"api/flashcards/{lesson.Id}.txt")" download>@L["Export for Anki"]</a> }
-                        <button class="btn ghost small" disabled="@(studyBusy is not null)" @onclick='() => RunStudy("flashcards", regenerate: cards is not null)'>
-                            @(studyBusy == "flashcards" ? L["Making cards…"] : cards is null ? L["Make flashcards"] : L["New cards"])
-                        </button>
+                        @if (cards is not null) { <a class="btn ghost small" href="@($"api/flashcards/{lesson!.Id}.txt")" download>@L["Export for Anki"]</a> }
+                        @if (IsAdmin)
+                        {
+                            <button class="btn ghost small" disabled="@(studyBusy is not null)" @onclick='() => RunStudy("flashcards", regenerate: cards is not null)'>
+                                @(studyBusy == "flashcards" ? L["Making cards…"] : cards is null ? L["Make flashcards"] : L["New cards"])
+                            </button>
+                        }
                     </div>
                     @if (cards is not null)
                     {
@@ -1564,13 +1604,15 @@ else
                         <p class="muted tiny">@L["Click a card to flip it."]</p>
                     }
                 </section>
+                }
             }
         </div>
     };
 
     private async Task RunStudy(string kind, bool regenerate)
     {
-        if (lesson is null) return;
+        // Only admins have the AI write study tools; learners see what was written.
+        if (lesson is null || !IsAdmin) return;
         var target = lesson;
         studyBusy = kind;
         studyError = null;
