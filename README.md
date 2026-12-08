@@ -12,10 +12,10 @@ Built with ASP.NET Core (.NET 10), Blazor Server and SQLite. It ships as one Doc
 - **Multiple users:** everyone has their own progress, notes, bookmarks, stats, favourites and learning paths. Users can sign in with a password or with **single sign-on** (Authentik, Authelia, Keycloak, Zitadel…).
 - **Notes & bookmarks:** both are tied to a moment in the video, and you can export them as Markdown.
 - **Transcripts:** Lyceum uses `.srt`/`.vtt` files next to your videos, or creates transcripts on your server with Whisper, with optional English captions for other languages. You get captions, a transcript that follows along, and search across everything said in every lesson.
-- **AI study tools** (optional, with a local model such as Ollama): lesson summaries, quizzes, flashcards (with Anki export), "ask this course" with links to the exact moments (it searches by meaning when you set an embedding model), and caption translation into 20 languages.
+- **AI study tools** (optional, with a local model such as Ollama): lesson summaries, quizzes, flashcards (with Anki export), "ask this course" with links to the exact moments (it searches by meaning when you set an embedding model), and caption translation into 20 languages. They read both video transcripts and Markdown/HTML reading lessons; select text in a lesson or transcript and click **Ask AI** to ask about that passage.
 - **Spaced repetition:** add flashcards to your review deck and Lyceum brings each one back just before you'd forget it (SM-2, like Anki).
 - **Daily goals & reminders:** set minutes per day and get an ntfy push at your chosen time if you haven't reached them.
-- **Reading lessons:** PDFs, Markdown and HTML pages, including multi-page HTML books whose images, styles and chapter links all work.
+- **Reading lessons:** PDFs, Markdown and HTML pages, including multi-page HTML books whose images, styles and chapter links all work. **Listen** reads a Markdown or HTML lesson aloud with the browser's own voices, highlighting each paragraph (code blocks are skipped); click a paragraph to continue from there.
 - **Attachments & code:** slides, PDFs and zips named after a lesson appear next to it. Code folders can be browsed with syntax highlighting or downloaded as a zip.
 - **Offline:** save lessons or whole courses on a phone or laptop and watch without internet. Progress syncs when you're back online.
 - **Stats, paths and motivation:** daily watch time, streaks, finish-date estimates, learning paths, printable completion certificates, and a household activity feed.
@@ -140,6 +140,7 @@ Everything has a sensible default in the image. Override settings with environme
 | `Lyceum__KeysFolder` | `/config/keys` | Keys that encrypt sign-in cookies. Keep them, or everyone gets signed out. |
 | `MediaTools__DataFolder` | `/config/storage` | Thumbnails, converted videos, transcripts and speech models. |
 | `MediaTools__WhisperModelUrl` | Hugging Face URL | Where Settings downloads speech models from. |
+| `MediaTools__DownloadModelOnStart` | `true` | Downloads the speech model (`base.en`, 148 MB, or the one chosen in Settings) on first start if it's missing, so transcripts work straight away. Retries later if offline. `false` leaves it to **Settings → Transcripts & subtitles**. |
 | `ASPNETCORE_HTTP_PORTS` | `8080` | The port inside the container. |
 
 ### What's in `/config`
@@ -258,7 +259,7 @@ Lyceum runs on a **Raspberry Pi 4 or 5 with 8 GB** and a **64-bit** OS (Raspberr
 
 ## Transcripts
 
-1. As admin, open **Settings → Transcripts & subtitles**, choose a speech model and click **Download**. `base.en` (148 MB) is English-only and fast; for other languages pick a multilingual model (`base`, `small`, `large-v3-turbo`) and set the spoken language, or choose *Detect automatically*.
+1. Lyceum downloads the `base.en` speech model (148 MB) by itself on first start. To use another, open **Settings → Transcripts & subtitles** as admin, choose a speech model and click **Download**. `base.en` is English-only and fast; for other languages pick a multilingual model (`base`, `small`, `large-v3-turbo`) and set the spoken language, or choose *Detect automatically*.
 2. Click **Transcribe everything**, or transcribe a single course or lesson from its Transcript tab. You can also have new videos transcribed automatically when they're added.
 3. Optional: **Also create English captions for non-English lessons** uses Whisper's built-in translation. With AI turned on, anyone can translate a lesson's captions into other languages from the Transcript tab.
 
@@ -270,7 +271,7 @@ Subtitle files you already have (`Lesson name.srt`/`.vtt` next to `Lesson name.m
 
 ## AI study tools
 
-The AI tools use the transcripts, so transcribe a course first. They work with any **OpenAI-compatible** server, for example:
+The AI tools read the transcripts of video lessons (so transcribe a course first) and the text of Markdown and HTML reading lessons. PDFs aren't read yet. They work with any **OpenAI-compatible** server, for example:
 
 | Server | Settings → AI → Server URL |
 | --- | --- |
@@ -281,7 +282,7 @@ The AI tools use the transcripts, so transcribe a course first. They work with a
 
 Pick a model your server has (for example `llama3.2`, `qwen2.5:7b` or `mistral-nemo`), then use **Test connection**.
 
-Everything here can run free on your own hardware. On a **Mac**, install Ollama natively (`brew install ollama && brew services start ollama`) rather than in Docker: containers on a Mac can't use the GPU, so the native app is many times faster. Lyceum in Docker Desktop reaches it at `http://host.docker.internal:11434/v1`. On Apple silicon with 16 GB or more, `qwen2.5:7b` writes good quizzes and answers in seconds; `llama3.2` is quicker but simpler. On Linux with an NVIDIA GPU, Ollama's Docker image (`ollama/ollama`) can use the GPU too. For **ask this course**, also set an **embedding model** (for example `nomic-embed-text` in Ollama): Lyceum indexes the course's transcripts once and then finds passages by meaning, not just by matching words. Larger models write better quizzes. Summaries, quizzes and flashcards are generated once per lesson and shared by everyone; **Regenerate** replaces them.
+Everything here can run free on your own hardware. On a **Mac**, install Ollama natively (`brew install ollama && brew services start ollama`) rather than in Docker: containers on a Mac can't use the GPU, so the native app is many times faster. Lyceum in Docker Desktop reaches it at `http://host.docker.internal:11434/v1`. On Apple silicon with 16 GB or more, `qwen2.5:7b` writes good quizzes and answers in seconds; `llama3.2` is quicker but simpler. On Linux with an NVIDIA GPU, Ollama's Docker image (`ollama/ollama`) can use the GPU too. For **ask this course**, also set an **embedding model** (for example `nomic-embed-text` in Ollama): Lyceum indexes the course's transcripts and reading lessons once and then finds passages by meaning, not just by matching words. Larger models write better quizzes. Summaries, quizzes and flashcards are generated once per lesson and shared by everyone; **Regenerate** replaces them.
 
 ## Single sign-on
 

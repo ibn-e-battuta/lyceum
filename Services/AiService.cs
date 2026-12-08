@@ -11,11 +11,17 @@ namespace Lyceum.Services;
 
 public sealed record QuizQuestion(string Question, List<string> Options, int Answer, string? Explanation);
 public sealed record Flashcard(string Front, string Back);
-public sealed record AiSource(int Number, Course Course, Lesson Lesson, double Start, string Text);
+/// <summary>A passage the AI used. For a video, <see cref="Start"/> is its time in seconds; for a reading lesson, the passage's number.</summary>
+public sealed record AiSource(int Number, Course Course, Lesson Lesson, double Start, string Text)
+{
+    public bool IsReading => Lesson.Kind == LessonKind.Article;
+    /// <summary>Where the source opens: the moment in a video, or the reading lesson.</summary>
+    public string Href => IsReading ? $"course/{Course.Id}/{Lesson.Id}" : $"course/{Course.Id}/{Lesson.Id}?t={(int)Start}";
+}
 public sealed record ChatTurn(string Role, string Content);
 
 /// <summary>
-/// Study tools built on the lesson transcripts, using any OpenAI-compatible chat API
+/// Study tools built on the lesson transcripts and reading pages, using any OpenAI-compatible chat API
 /// (Ollama, LM Studio, llama.cpp server, vLLM, OpenAI…). Generated summaries, quizzes and
 /// flashcards are cached and shared by everyone.
 /// </summary>
@@ -120,8 +126,14 @@ public sealed partial class AiService(
 
     // ---------- transcript helpers ----------
 
+    /// <summary>True when the AI tools can work on this lesson: a video with a transcript, or a page with text.</summary>
+    public bool HasLessonText(Lesson lesson) =>
+        lesson.Kind == LessonKind.Article ? LessonText.Has(lesson) : transcripts.HasTranscript(lesson);
+
     private string TranscriptText(Lesson lesson)
     {
+        if (lesson.Kind == LessonKind.Article)
+            return LessonText.Of(lesson) is { Length: > 0 } page ? page : throw new InvalidOperationException("This lesson has no text the AI can read.");
         var cues = transcripts.GetCues(lesson);
         if (cues.Count == 0) throw new InvalidOperationException("This lesson needs a transcript first (see the Transcript tab).");
         var sb = new StringBuilder();
@@ -139,8 +151,8 @@ public sealed partial class AiService(
         {
             var chunk = text.Substring(i, Math.Min(MaxTranscriptChars, text.Length - i));
             parts.Add(await CompleteAsync([
-                new("system", "You condense lecture transcripts. Keep every concrete fact, definition, example, command and number."),
-                new("user", "Condense this part of a lecture transcript into detailed notes:\n\n" + chunk),
+                new("system", "You condense lessons (lecture transcripts or written pages). Keep every concrete fact, definition, example, command and number."),
+                new("user", "Condense this part of a lesson into detailed notes:\n\n" + chunk),
             ], ct: ct));
         }
         return string.Join("\n\n", parts);
@@ -177,7 +189,7 @@ public sealed partial class AiService(
         if (await CachedAsync(lesson, "summary") is { } cached) return cached;
         var text = await FitTranscriptAsync(lesson, ct);
         var summary = await CompleteAsync([
-            new("system", "You write concise study notes from lecture transcripts, in Markdown. Use the transcript's language."),
+            new("system", "You write concise study notes from lessons (lecture transcripts or written pages), in Markdown. Use the lesson's language."),
             new("user", $"""
                 Lesson: "{lesson.Title}"
 
@@ -186,9 +198,9 @@ public sealed partial class AiService(
                 2. "## Key points" — 4 to 8 bullets with the important ideas, definitions and examples.
                 3. "## Takeaways" — 2 to 4 bullets the learner should remember or try.
 
-                Don't invent anything that isn't in the transcript.
+                Don't invent anything that isn't in the lesson.
 
-                Transcript:
+                Lesson text:
                 {text}
                 """),
         ], ct: ct);
@@ -209,11 +221,11 @@ public sealed partial class AiService(
             new("system", "You write multiple-choice quiz questions that test understanding of a lecture. You reply with JSON only."),
             new("user", $$"""
                 Write 5 multiple-choice questions about this lesson ("{{lesson.Title}}"). Each has 4 options and exactly one correct answer.
-                Test understanding, not trivia. Use the transcript's language.
+                Test understanding, not trivia. Use the lesson's language.
                 Reply with JSON: {"questions":[{"question":"…","options":["…","…","…","…"],"answer":0,"explanation":"…"}]}
                 where "answer" is the 0-based index of the correct option.
 
-                Transcript:
+                Lesson text:
                 {{text}}
                 """),
         ], json: true, ct);
@@ -244,18 +256,18 @@ public sealed partial class AiService(
                 Create 8 to 12 flashcards that help someone remember the important ideas of this lesson ("{{lesson.Title}}").
                 - The front asks one clear question about a concept, fact, technique or term from the lesson, ending with "?".
                 - The back answers it in one or two short sentences.
-                - Write the cards in your own words: never copy sentences from the transcript.
+                - Write the cards in your own words: never copy sentences from the lesson.
                 - Skip greetings, introductions of the speaker and course logistics. If the lesson has fewer ideas, make fewer cards.
-                Use the transcript's language. Reply with JSON: {"cards":[{"front":"…","back":"…"}]}
+                Use the lesson's language. Reply with JSON: {"cards":[{"front":"…","back":"…"}]}
 
-                Transcript:
+                Lesson text:
                 {{text}}
                 """),
         ], json: true, ct);
         var cards = (ParseJson(raw)?["cards"] as JsonArray ?? [])
             .Select(c => new Flashcard(c?["front"]?.ToString().Trim() ?? "", c?["back"]?.ToString().Trim() ?? ""))
             .Where(c => c.Front.Length > 0 && c.Back.Length > 0)
-            // Small models sometimes echo transcript sentences as the "question": those cards teach nothing.
+            // Small models sometimes echo lesson sentences as the "question": those cards teach nothing.
             .Where(c => c.Front.EndsWith('?') || !text.Contains(c.Front, StringComparison.OrdinalIgnoreCase))
             .ToList();
         if (cards.Count == 0) throw new InvalidOperationException("The model didn't return usable flashcards. Try again or use a larger model.");
@@ -285,7 +297,7 @@ public sealed partial class AiService(
 
     // ---------- retrieval: keywords + meaning ----------
 
-    /// <summary>Transcript passages of roughly 45 seconds, the unit for both keyword and semantic search.</summary>
+    /// <summary>Transcript passages of roughly 45 seconds and reading-lesson passages of about 900 characters: the unit for keyword and semantic search.</summary>
     private async Task<List<(Lesson Lesson, double Start, string Text)>> PassagesAsync(Course course)
     {
         var lessonsByPath = course.AllLessons.ToDictionary(l => l.RelativePath);
@@ -305,6 +317,10 @@ public sealed partial class AiService(
             }
             if (sb.Length > 0) passages.Add((lessonsByPath[g.Key], start, sb.ToString().Trim()));
         }
+        // Reading lessons: passages of their text, numbered in order.
+        foreach (var lesson in course.AllLessons.Where(l => l.Kind == LessonKind.Article))
+            if (LessonText.Of(lesson) is { Length: > 0 } text)
+                passages.AddRange(LessonText.Passages(text).Select((p, i) => (lesson, (double)i, p)));
         return passages;
     }
 
@@ -507,15 +523,19 @@ public sealed partial class AiService(
         return na == 0 || nb == 0 ? 0 : dot / (Math.Sqrt(na) * Math.Sqrt(nb));
     }
 
-    public IAsyncEnumerable<string> AskAsync(Course course, string question, IReadOnlyList<AiSource> sources, IReadOnlyList<ChatTurn> history, CancellationToken ct = default)
+    /// <param name="selection">Text the learner selected in a lesson to ask about, and that lesson.</param>
+    public IAsyncEnumerable<string> AskAsync(Course course, string question, IReadOnlyList<AiSource> sources, IReadOnlyList<ChatTurn> history,
+        (string Text, Lesson? Lesson)? selection = null, CancellationToken ct = default)
     {
         var context = new StringBuilder();
         foreach (var s in sources)
-            context.Append($"[{s.Number}] Lesson \"{s.Lesson.Title}\" at {Components.Format.Clock(Math.Max(s.Start, 0.5))}:\n{s.Text}\n\n");
+            context.Append(s.IsReading
+                ? $"[{s.Number}] Reading lesson \"{s.Lesson.Title}\":\n{s.Text}\n\n"
+                : $"[{s.Number}] Lesson \"{s.Lesson.Title}\" at {Components.Format.Clock(Math.Max(s.Start, 0.5))}:\n{s.Text}\n\n");
         var messages = new List<ChatTurn>
         {
             new("system", $"""
-                You are a tutor for the course "{course.Title}". Answer using the numbered transcript excerpts below.
+                You are a tutor for the course "{course.Title}". Answer using the numbered lesson excerpts below (video transcripts and reading pages).
                 Cite them like [1] or [2][3] right after the sentences they support. If the excerpts don't contain the answer,
                 say so and answer briefly from general knowledge, clearly marked as not from the course.
                 Answer in the language of the question. Use Markdown.
@@ -525,7 +545,10 @@ public sealed partial class AiService(
                 """),
         };
         messages.AddRange(history.TakeLast(6));
-        messages.Add(new("user", question));
+        messages.Add(new("user", selection is { } sel
+            ? (sel.Lesson is null ? "I selected this passage:" : $"I selected this passage in the lesson \"{sel.Lesson.Title}\":")
+              + $"\n<<<\n{sel.Text}\n>>>\n\n{question}"
+            : question));
         return StreamAsync(messages, ct);
     }
 

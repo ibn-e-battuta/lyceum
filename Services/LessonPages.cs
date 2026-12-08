@@ -67,9 +67,9 @@ public static partial class LessonPages
     private static partial System.Text.RegularExpressions.Regex LeadingComment();
 
     private const string Css = """
-        :root { --bg:#0f1115; --text:#e9ecf2; --muted:#9aa3b2; --line:#2a2f3a; --panel:#171a21; --code:#1e222b; --accent:#a78bfa; color-scheme:dark; }
-        @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { --bg:#fff; --text:#161a22; --muted:#5d6677; --line:#dfe3eb; --panel:#f5f6fa; --code:#eef0f5; --accent:#5b3cf0; color-scheme:light; } }
-        :root[data-theme="light"] { --bg:#fff; --text:#161a22; --muted:#5d6677; --line:#dfe3eb; --panel:#f5f6fa; --code:#eef0f5; --accent:#5b3cf0; color-scheme:light; }
+        :root { --bg:#0e1a1d; --text:#e4eff1; --muted:#8fa9b0; --line:#24393f; --panel:#142428; --code:#1a2e33; --accent:#4fc3c0; color-scheme:dark; }
+        @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { --bg:#f3f8f9; --text:#13242b; --muted:#557079; --line:#d6e4e8; --panel:#e9f2f4; --code:#e3eef0; --accent:#0b7a7d; color-scheme:light; } }
+        :root[data-theme="light"] { --bg:#f3f8f9; --text:#13242b; --muted:#557079; --line:#d6e4e8; --panel:#e9f2f4; --code:#e3eef0; --accent:#0b7a7d; color-scheme:light; }
         html, body { margin:0; background:var(--bg); color:var(--text); }
         body { font:16px/1.7 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
         .md { max-width:780px; margin:0 auto; padding:32px 24px 64px; }

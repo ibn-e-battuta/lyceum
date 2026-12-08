@@ -12,6 +12,11 @@ public sealed class MediaToolsOptions
     public string WhisperModel { get; set; } = "ggml-base.en.bin";
     public string WhisperModelUrl { get; set; } = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin";
     public string WhisperLanguage { get; set; } = "en";
+    /// <summary>
+    /// Download the speech model on first start when it's missing, so transcripts work without a trip to Settings.
+    /// Set MediaTools__DownloadModelOnStart=false to skip it (for example on a machine with no internet).
+    /// </summary>
+    public bool DownloadModelOnStart { get; set; } = true;
 }
 
 /// <summary>Finds ffmpeg / whisper-cli and makes lesson thumbnails.</summary>
@@ -104,6 +109,7 @@ public sealed class MediaTools
     public string? LanguageOverride { get; set; }
     public string Language => string.IsNullOrWhiteSpace(LanguageOverride) ? _options.WhisperLanguage : LanguageOverride;
     public bool ModelPresent => File.Exists(ModelPath);
+    public bool DownloadModelOnStart => _options.DownloadModelOnStart;
     public bool CanTranscribe => Ffmpeg is not null && Whisper is not null && ModelPresent;
 
     private static string? Find(string? configured, string name)

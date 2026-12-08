@@ -203,6 +203,23 @@ else
             }
             else
             {
+                @if (canSpeak && lesson.IsPage)
+                {
+                    <button class="btn @(readerState == "idle" ? "ghost" : "done")" title="@L["Read this page aloud. While it reads, click a paragraph to continue from there."]"
+                            @onclick="ToggleListen">
+                        <Icon Name="@(readerState == "playing" ? "pause" : "headphones")" /> @(readerState switch { "playing" => L["Pause"], "paused" => L["Resume"], _ => L["Listen"] })
+                    </button>
+                    @if (readerState != "idle")
+                    {
+                        <button class="btn ghost" title="@L["Stop reading"]" @onclick="StopListen"><Icon Name="square" /> @L["Stop"]</button>
+                    }
+                    <label class="speed">
+                        @L["Speed"]
+                        <select @bind="readRate" @bind:after="ApplyReadRate">
+                            @foreach (var r in ReadRates) { <option value="@r">@(r.ToString("0.##"))×</option> }
+                        </select>
+                    </label>
+                }
                 <a class="btn ghost" href="@lesson.ViewUrl" target="_blank">@L["Open in new tab"] <Icon Name="external-link" /></a>
             }
             @if (lesson.Attachments.Count > 0)
@@ -342,7 +359,7 @@ else
     private string tab = "Overview";
 
     private ElementReference videoRef, viewerRef;
-    private IJSObjectReference? module, offline;
+    private IJSObjectReference? module, offline, reader;
     private DotNetObjectReference<CoursePage>? selfRef;
     private string? attachedKey;
     private string? transcriptAttachedFor;
@@ -518,6 +535,10 @@ else
             if (audioMode && lesson?.Kind == LessonKind.Video) Transcoder.Enqueue(lesson, PlaybackVariant.Audio);
             await offline.InvokeVoidAsync("flushProgress");
             await module.InvokeVoidAsync("listenLessonLinks", selfRef);
+            reader = await JS.InvokeAsync<IJSObjectReference>("import", "./reader.js");
+            await reader.InvokeVoidAsync("init", selfRef, aiEnabled, L["Ask AI"]);
+            canSpeak = await reader.InvokeAsync<bool>("canSpeak");
+            readRate = await module.InvokeAsync<double>("getPref", "lyceum.readRate", 1.0);
             try
             {
                 cast = await JS.InvokeAsync<IJSObjectReference>("import", "./cast.js");
@@ -538,6 +559,7 @@ else
             if (newLesson && attachedKey is not null) switchedLesson = true;
             attachedKey = renderedAttachKey;
             if (newLesson) await module.InvokeVoidAsync("scrollLessonIntoView", $"l-{lesson.Id}");
+            if (newLesson && reader is not null && readerState != "idle") { await reader.InvokeVoidAsync("stop"); readerState = "idle"; }
             if (lesson.Kind == LessonKind.Video && MediaSrc is not null && !timeUp)
             {
                 var p = progress.GetValueOrDefault(lesson.RelativePath);
@@ -626,7 +648,7 @@ else
                 @if (LessonText is { } text)
                 {
                     <h2>@lesson!.Title</h2>
-                    <div class="md lesson-text">@CourseText(text)</div>
+                    <div class="md lesson-text" data-askable>@CourseText(text)</div>
                 }
                 <h2>@L["About this course"]</h2>
                 @if (!string.IsNullOrWhiteSpace(course!.Author)) { <div class="muted">@L["By {0}", course.Author]</div> }
@@ -963,7 +985,7 @@ else
                 }
                 <span class="muted tiny">@L["Click a line to jump there. Press C to toggle captions on the video."]</span>
             </div>
-            <div class="transcript" id="transcript">
+            <div class="transcript" id="transcript" data-askable>
                 @foreach (var c in cues)
                 {
                     <p data-s="@c.Start.ToString(System.Globalization.CultureInfo.InvariantCulture)"><span class="stamp">@Format.Clock(Math.Max(c.Start, 0.5))</span> @c.Text</p>
@@ -1069,6 +1091,49 @@ else
     private List<AiSource> sources = [];
     private readonly List<ChatTurn> chatHistory = [];
     private CancellationTokenSource? askCts;
+    /// <summary>Text the learner selected in a lesson to ask about.</summary>
+    private string? quote;
+    private ElementReference questionRef;
+
+    // ---------- listening to reading lessons (reader.js) ----------
+
+    private static readonly double[] ReadRates = [0.75, 1, 1.25, 1.5, 1.75, 2];
+    private bool canSpeak;
+    private string readerState = "idle";
+    private double readRate = 1;
+
+    private async Task ToggleListen()
+    {
+        if (reader is null) return;
+        if (readerState == "playing") await reader.InvokeVoidAsync("pause");
+        else await reader.InvokeVoidAsync("play", readRate);
+    }
+
+    private async Task StopListen()
+    {
+        if (reader is not null) await reader.InvokeVoidAsync("stop");
+    }
+
+    private async Task ApplyReadRate()
+    {
+        if (module is not null) await module.InvokeVoidAsync("setPref", "lyceum.readRate", readRate);
+        if (reader is not null) await reader.InvokeVoidAsync("setRate", readRate);
+    }
+
+    [JSInvokable]
+    public Task OnReaderState(string state) => InvokeAsync(() => { readerState = state; StateHasChanged(); });
+
+    /// <summary>Text selected in a lesson page, its Overview text or the transcript (reader.js): ask the AI about it.</summary>
+    [JSInvokable]
+    public Task AskAbout(string text) => InvokeAsync(async () =>
+    {
+        if (!aiEnabled || string.IsNullOrWhiteSpace(text)) return;
+        quote = text.Trim() is { Length: > 2000 } t ? t[..2000] : text.Trim();
+        if (tab != "Study") await SetTab("Study");
+        StateHasChanged();
+        await Task.Yield();
+        try { await questionRef.FocusAsync(); } catch (Exception) { /* not rendered yet */ }
+    });
 
     private void ResetStudy()
     {
@@ -1096,41 +1161,53 @@ else
             </div>
             return;
         }
-        var hasTranscript = lesson!.Kind == LessonKind.Video && Transcripts.HasTranscript(lesson);
+        if (lesson is null) return;
+        var hasText = Ai.HasLessonText(lesson);
         <div class="study">
             @if (studyError is not null) { <p class="error">@studyError</p> }
 
             <section class="panel ask">
                 <h3><Icon Name="message-square" /> @L["Ask this course"]</h3>
-                <p class="muted tiny">@L["Answers come from the transcripts of every lesson in this course, with links to the moments they're based on."]</p>
+                <p class="muted tiny">@L["Answers come from every lesson in this course (video transcripts and reading pages), with links to the parts they're based on. Select text in a lesson to ask about it."]</p>
                 @if (answer is not null)
                 {
-                    <div class="answer md">@Md.Render(answer, n => sources.FirstOrDefault(s => s.Number == n) is { } s ? $"course/{s.Course.Id}/{s.Lesson.Id}?t={(int)s.Start}" : null)</div>
+                    <div class="answer md">@Md.Render(answer, n => sources.FirstOrDefault(s => s.Number == n)?.Href)</div>
+                    <p class="muted tiny ai-note"><Icon Name="circle-alert" /> @L["AI can make mistakes. Check important answers against the lesson."]</p>
                     @if (sources.Count > 0)
                     {
                         <details class="sources">
                             <summary class="muted tiny">@L["{0} sources", sources.Count]</summary>
                             @foreach (var s in sources)
                             {
-                                <a class="source" href="@($"course/{s.Course.Id}/{s.Lesson.Id}?t={(int)s.Start}")">
-                                    <span class="stamp">[@s.Number] @Format.Clock(Math.Max(s.Start, 0.5))</span> @s.Lesson.Title
+                                <a class="source" href="@s.Href">
+                                    <span class="stamp">[@s.Number] @(s.IsReading ? L["Reading"] : Format.Clock(Math.Max(s.Start, 0.5)))</span> @s.Lesson.Title
                                 </a>
                             }
                         </details>
                     }
                 }
+                @if (quote is not null)
+                {
+                    <div class="ask-quote">
+                        <blockquote>@(quote.Length > 400 ? quote[..400] + "…" : quote)</blockquote>
+                        <button class="btn ghost small" title="@L["Don't ask about this passage"]" @onclick="() => quote = null"><Icon Name="x" /></button>
+                    </div>
+                }
                 <form class="row ask-form" @onsubmit="Ask" @onsubmit:preventDefault>
-                    <input placeholder="@L["Ask a question about this course…"]" @bind="question" @bind:event="oninput" />
+                    <input @ref="questionRef" placeholder="@(quote is null ? L["Ask a question about this course…"] : L["What would you like to know about this passage?"])" @bind="question" @bind:event="oninput" />
                     <button class="btn primary small" type="submit" disabled="@(string.IsNullOrWhiteSpace(question) || studyBusy == "ask")">@(studyBusy == "ask" ? L["Thinking…"] : L["Ask"])</button>
                 </form>
             </section>
 
-            @if (!hasTranscript)
+            @if (!hasText)
             {
-                <p class="muted">@L["Summary, quiz and flashcards for this lesson need its transcript first (see the Transcript tab)."]</p>
+                <p class="muted">@(lesson.Kind == LessonKind.Video
+                    ? L["Summary, quiz and flashcards for this lesson need its transcript first (see the Transcript tab)."]
+                    : L["This lesson has no text the AI can read (PDFs and other files aren't read yet)."])</p>
             }
             else
             {
+                <p class="muted tiny ai-note"><Icon Name="circle-alert" /> @L["Summaries, quizzes and flashcards are written by AI and can contain mistakes."]</p>
                 <section class="panel">
                     <div class="study-head">
                         <h3><Icon Name="notebook-pen" /> @L["Summary"]</h3>
@@ -1236,18 +1313,20 @@ else
     {
         if (course is null || string.IsNullOrWhiteSpace(question)) return;
         var q = question.Trim();
+        var passage = quote;
         question = "";
+        quote = null;
         studyBusy = "ask";
         studyError = null;
         askCts?.Cancel();
         askCts = new CancellationTokenSource();
         try
         {
-            sources = await Ai.RetrieveAsync(course, q);
+            sources = await Ai.RetrieveAsync(course, passage is null ? q : $"{q} {passage}");
             answer = "";
             var sb = new System.Text.StringBuilder();
             var last = DateTime.UtcNow;
-            await foreach (var piece in Ai.AskAsync(course, q, sources, chatHistory, askCts.Token))
+            await foreach (var piece in Ai.AskAsync(course, q, sources, chatHistory, passage is null ? null : (passage, lesson), askCts.Token))
             {
                 sb.Append(piece);
                 if ((DateTime.UtcNow - last).TotalMilliseconds > 120)
@@ -1258,7 +1337,7 @@ else
                 }
             }
             answer = sb.ToString();
-            chatHistory.Add(new ChatTurn("user", q));
+            chatHistory.Add(new ChatTurn("user", passage is null ? q : $"About this passage: \"{passage}\"\n\n{q}"));
             chatHistory.Add(new ChatTurn("assistant", answer));
         }
         catch (OperationCanceledException) { }
@@ -1810,6 +1889,7 @@ else
                 await module.DisposeAsync();
                 if (offline is not null) await offline.DisposeAsync();
                 if (cast is not null) await cast.DisposeAsync();
+                if (reader is not null) { await reader.InvokeVoidAsync("dispose"); await reader.DisposeAsync(); }
             }
             catch (JSDisconnectedException) { }
         }

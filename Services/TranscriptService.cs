@@ -305,6 +305,7 @@ public sealed partial class TranscriptService(
         };
         await ApplySettingsAsync();
         settings.Changed += () => _ = ApplySettingsAsync();
+        _ = EnsureModelAsync(stoppingToken);
         try { await IndexAllAsync(); } catch (Exception ex) { logger.LogWarning(ex, "Initial transcript indexing failed"); }
 
         await foreach (var lessonId in _queue.Reader.ReadAllAsync(stoppingToken))
@@ -461,6 +462,27 @@ public sealed partial class TranscriptService(
     [GeneratedRegex(@"auto-detected language:\s*([a-z]{2,3})")] private static partial Regex Detected();
 
     // ---------- model download ----------
+
+    /// <summary>
+    /// On first start, fetches the configured speech model if it isn't there (148 MB for the default base.en),
+    /// so transcripts work out of the box. Retries later if the download fails, for example while offline.
+    /// </summary>
+    private async Task EnsureModelAsync(CancellationToken ct)
+    {
+        if (!tools.DownloadModelOnStart || tools.Ffmpeg is null || tools.Whisper is null) return;
+        TimeSpan[] waits = [TimeSpan.FromSeconds(20), TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(30)];
+        for (var attempt = 0; !ct.IsCancellationRequested; attempt++)
+        {
+            try { await Task.Delay(attempt < waits.Length ? waits[attempt] : TimeSpan.FromHours(6), ct); }
+            catch (OperationCanceledException) { return; }
+            await ApplySettingsAsync();
+            if (tools.ModelPresent) return;
+            logger.LogInformation("Downloading the speech model {Model} for transcripts", tools.ModelName);
+            await DownloadModelAsync();
+            if (tools.ModelPresent) { logger.LogInformation("Speech model {Model} is ready", tools.ModelName); return; }
+            logger.LogWarning("Could not download the speech model {Model}: {Error}. Trying again later", tools.ModelName, ModelDownload?.Error);
+        }
+    }
 
     public async Task DownloadModelAsync()
     {
