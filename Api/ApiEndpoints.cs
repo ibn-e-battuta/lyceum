@@ -179,5 +179,5 @@ public static class ApiEndpoints
     }
 
     private static NoteDto Note(Note n, CourseLibrary lib) =>
-        new(n.Id, lib.FindByPath(n.LessonPath)?.Lesson.Id ?? "", n.Kind == NoteKind.Bookmark ? "bookmark" : "note", n.Seconds, n.Text, n.UpdatedAt);
+        new(n.Id, lib.FindByPath(n.LessonPath)?.Lesson.Id ?? "", n.Kind switch { NoteKind.Bookmark => "bookmark", NoteKind.Highlight => "highlight", _ => "note" }, n.Seconds, n.Text, n.UpdatedAt);
 }

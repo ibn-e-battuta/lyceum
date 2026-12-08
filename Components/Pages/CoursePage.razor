@@ -219,6 +219,9 @@ else
                             @foreach (var r in ReadRates) { <option value="@r">@(r.ToString("0.##"))×</option> }
                         </select>
                     </label>
+                    <label class="toggle" title="@L["When Listen reaches the end, carry on with the next reading lesson"]">
+                        <input type="checkbox" @bind="autoplay" @bind:after="SaveAutoplay" /> @L["Autoplay next"]
+                    </label>
                 }
                 <a class="btn ghost" href="@lesson.ViewUrl" target="_blank">@L["Open in new tab"] <Icon Name="external-link" /></a>
             }
@@ -230,9 +233,9 @@ else
         @if (castError is not null) { <p class="error tiny cast-error">@castError</p> }
 
         <nav class="tabs">
-            @foreach (var t in TabNames.Where(t => (t != "Chapters" || Chapters.Count > 0) && (t != "Discussion" || !IsGuest)))
+            @foreach (var t in VisibleTabs)
             {
-                <button class="@(tab == t ? "active" : "")" @onclick="() => SetTab(t)">
+                <button class="@(ShownTab == t ? "active" : "")" @onclick="() => SetTab(t)">
                     @L[t]
                     @if (TabCount(t) is int n && n > 0) { <span class="count">@n</span> }
                 </button>
@@ -240,11 +243,12 @@ else
         </nav>
 
         <div class="tab-body">
-            @switch (tab)
+            @switch (ShownTab)
             {
                 case "Overview": @OverviewTab() break;
                 case "Notes": @NotesTab(NoteKind.Note) break;
                 case "Bookmarks": @NotesTab(NoteKind.Bookmark) break;
+                case "Highlights": @HighlightsTab() break;
                 case "Chapters": @ChaptersTab() break;
                 case "Transcript": @TranscriptTab() break;
                 case "Study": @StudyTab() break;
@@ -338,7 +342,20 @@ else
     private bool switchedLesson;
 
     private static readonly double[] Rates = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
-    private static readonly string[] TabNames = ["Overview", "Notes", "Bookmarks", "Chapters", "Transcript", "Study", "Discussion", "Resources"];
+    private static readonly string[] TabNames = ["Overview", "Notes", "Bookmarks", "Highlights", "Chapters", "Transcript", "Study", "Discussion", "Resources"];
+
+    /// <summary>The tabs that mean something for this lesson: bookmarks, chapters and transcripts belong to videos, highlights to reading pages.</summary>
+    private IEnumerable<string> VisibleTabs => TabNames.Where(t => t switch
+    {
+        "Bookmarks" or "Transcript" => lesson?.Kind == LessonKind.Video,
+        "Chapters" => lesson?.Kind == LessonKind.Video && Chapters.Count > 0,
+        "Highlights" => lesson?.IsPage == true,
+        "Discussion" => !IsGuest,
+        _ => true,
+    });
+
+    /// <summary>The chosen tab, or Overview when this lesson doesn't have it (the choice is kept for the next lesson that does).</summary>
+    private string ShownTab => VisibleTabs.Contains(tab) ? tab : "Overview";
 
     private Course? course;
     private Lesson? lesson;
@@ -416,6 +433,7 @@ else
     {
         "Notes" => notes.Count(n => n.Kind == NoteKind.Note),
         "Bookmarks" => notes.Count(n => n.Kind == NoteKind.Bookmark),
+        "Highlights" => LessonHighlights.Count,
         "Chapters" => Chapters.Count,
         "Resources" => course is null || lesson is null ? null : course.Resources.Count + lesson.Attachments.Count + (CurrentSection?.Files.Count ?? 0),
         "Discussion" => comments.Count,
@@ -536,7 +554,7 @@ else
             await offline.InvokeVoidAsync("flushProgress");
             await module.InvokeVoidAsync("listenLessonLinks", selfRef);
             reader = await JS.InvokeAsync<IJSObjectReference>("import", "./reader.js");
-            await reader.InvokeVoidAsync("init", selfRef, aiEnabled, L["Ask AI"]);
+            await reader.InvokeVoidAsync("init", selfRef, aiEnabled, new { ask = L["Ask AI"], highlight = L["Highlight"] });
             canSpeak = await reader.InvokeAsync<bool>("canSpeak");
             readRate = await module.InvokeAsync<double>("getPref", "lyceum.readRate", 1.0);
             try
@@ -549,6 +567,14 @@ else
         }
         if (module is null || lesson is null) return;
 
+        if (reader is not null && trackedLesson != lesson.Id)
+        {
+            trackedLesson = lesson.Id;
+            // Time on a reading lesson counts as study time, and reading one to the end completes it.
+            await reader.InvokeVoidAsync("trackLesson", lesson.Kind == LessonKind.Article && !timeUp ? lesson.Id : null, lesson.IsPage);
+            await PushHighlightsAsync();
+        }
+
         if (lesson.Kind == LessonKind.Video && decidedFor != lesson.Id && !deciding) await DecidePlaybackAsync();
 
         // Attach to what the last render actually put on the page: an event handler can change the state
@@ -559,7 +585,8 @@ else
             if (newLesson && attachedKey is not null) switchedLesson = true;
             attachedKey = renderedAttachKey;
             if (newLesson) await module.InvokeVoidAsync("scrollLessonIntoView", $"l-{lesson.Id}");
-            if (newLesson && reader is not null && readerState != "idle") { await reader.InvokeVoidAsync("stop"); readerState = "idle"; }
+            if (newLesson && listenNext) listenNext = false;
+            else if (newLesson && reader is not null && readerState != "idle") { await reader.InvokeVoidAsync("stop"); readerState = "idle"; }
             if (lesson.Kind == LessonKind.Video && MediaSrc is not null && !timeUp)
             {
                 var p = progress.GetValueOrDefault(lesson.RelativePath);
@@ -583,7 +610,7 @@ else
         }
 
         // The transcript list is re-rendered per lesson/language; hook up highlighting and click-to-seek once per render of it.
-        var key = tab == "Transcript" && Transcripts.GetCues(lesson, transcriptLanguage).Count > 0 ? $"{lesson.Id}|{transcriptLanguage}" : null;
+        var key = ShownTab == "Transcript" && Transcripts.GetCues(lesson, transcriptLanguage).Count > 0 ? $"{lesson.Id}|{transcriptLanguage}" : null;
         if (key != transcriptAttachedFor)
         {
             transcriptAttachedFor = key;
@@ -780,6 +807,67 @@ else
     private bool notesAllLessons;
     private int? editingNote;
     private string editingText = "";
+
+    private List<Note> LessonHighlights => lesson is null ? [] :
+        notes.Where(n => n.Kind == NoteKind.Highlight && n.LessonPath == lesson.RelativePath).OrderBy(n => n.Seconds).ToList();
+
+    private RenderFragment HighlightsTab() => __builder =>
+    {
+        var list = LessonHighlights;
+        <div class="notes">
+            <p class="muted tiny">@L["Select text in the lesson and click Highlight to keep it. Highlights show on the page each time you open it."]</p>
+            @if (list.Count == 0)
+            {
+                <p class="muted">@L["No highlights yet."]</p>
+            }
+            @foreach (var n in list)
+            {
+                <div class="note">
+                    <button class="stamp" title="@L["Show on the page"]" @onclick="() => ShowHighlight(n)"><Icon Name="highlighter" /></button>
+                    <div class="note-body">
+                        <blockquote class="note-text highlight-text">@n.Text</blockquote>
+                        <div class="muted tiny">@Format.Ago(n.CreatedAt)</div>
+                    </div>
+                    <div class="note-actions">
+                        @if (aiEnabled)
+                        {
+                            <button class="icon-btn" title="@L["Ask AI"]" @onclick="() => AskAbout(n.Text)"><Icon Name="sparkles" /></button>
+                        }
+                        <button class="icon-btn" title="@L["Delete"]" @onclick="() => DeleteHighlight(n)"><Icon Name="trash-2" /></button>
+                    </div>
+                </div>
+            }
+        </div>
+    };
+
+    [JSInvokable]
+    public Task AddHighlight(string text, double at) => InvokeAsync(async () =>
+    {
+        if (course is null || lesson is null || !lesson.IsPage || string.IsNullOrWhiteSpace(text)) return;
+        text = text.Trim();
+        if (LessonHighlights.Any(n => n.Text == text)) return;
+        notes.Add(await UserData.AddNoteAsync(UserId, course, lesson, NoteKind.Highlight, Math.Clamp(at, 0, 1), text));
+        await PushHighlightsAsync();
+        StateHasChanged();
+    });
+
+    private async Task DeleteHighlight(Note n)
+    {
+        await DeleteNote(n);
+        await PushHighlightsAsync();
+    }
+
+    private async Task ShowHighlight(Note n)
+    {
+        if (reader is not null) await reader.InvokeAsync<bool>("scrollToHighlight", n.Id);
+    }
+
+    /// <summary>Gives reader.js this lesson's highlights to draw on the page.</summary>
+    private async Task PushHighlightsAsync()
+    {
+        if (reader is null || lesson is null) return;
+        await reader.InvokeVoidAsync("setHighlights", lesson.IsPage ? lesson.Id : null, LessonHighlights.Select(n => new { id = n.Id, text = n.Text }));
+    }
 
     private RenderFragment NotesTab(NoteKind kind) => __builder =>
     {
@@ -1121,7 +1209,23 @@ else
     }
 
     [JSInvokable]
-    public Task OnReaderState(string state) => InvokeAsync(() => { readerState = state; StateHasChanged(); });
+    public Task OnReaderState(string state) => InvokeAsync(async () =>
+    {
+        if (state != "ended") { readerState = state; StateHasChanged(); return; }
+        // Read to the end: the lesson is done (reader.js reports it), and with autoplay on, listening carries on
+        // into the next lesson when that is a reading page too.
+        readerState = "idle";
+        if (autoplay && reader is not null && nextLesson is { IsPage: true } next && !timeUp)
+        {
+            listenNext = true;
+            await reader.InvokeVoidAsync("playWhenLoaded", next.Id, readRate);
+            GoNext();
+        }
+        StateHasChanged();
+    });
+
+    private bool listenNext;
+    private string? trackedLesson;
 
     /// <summary>Text selected in a lesson page, its Overview text or the transcript (reader.js): ask the AI about it.</summary>
     [JSInvokable]
@@ -1453,6 +1557,9 @@ else
         var target = lessons.FirstOrDefault(l => l.Id == lessonId);
         if (course is null || target is null) return;
         var wasDone = IsDone(target);
+        // A reading lesson reports how far down the page you got (0–1): coming back to it doesn't undo that.
+        if (target.Kind == LessonKind.Article && progress.GetValueOrDefault(target.RelativePath) is { } before)
+            position = Math.Max(position, before.PositionSeconds);
         progress[target.RelativePath] = await ProgressService.SavePositionAsync(UserId, course, target, position, duration, watched);
         if (wasDone != IsDone(target)) stats = ProgressService.Stats(course, progress);
         if (Me is { IsKid: true } kid)

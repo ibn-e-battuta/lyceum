@@ -70,6 +70,11 @@ public sealed class UserDataService(IDbContextFactory<ProgressDb> dbFactory, Cou
                 sb.AppendLine($"## {lesson.Title}").AppendLine();
                 foreach (var n in ln)
                 {
+                    if (n.Kind == NoteKind.Highlight)
+                    {
+                        sb.AppendLine($"> {n.Text.Replace("\n", "\n> ")}").AppendLine();
+                        continue;
+                    }
                     var stamp = lesson.Kind == LessonKind.Video ? $"[{Components.Format.Clock(Math.Max(n.Seconds, 0.5))}] " : "";
                     var icon = n.Kind == NoteKind.Bookmark ? "🔖 " : "";
                     var text = string.IsNullOrWhiteSpace(n.Text) ? "(bookmark)" : n.Text.Replace("\n", "\n  ");

@@ -16,7 +16,7 @@
     </div>
 
     <div class="chips">
-        @foreach (var k in new[] { "All", "Notes", "Bookmarks" })
+        @foreach (var k in new[] { "All", "Notes", "Bookmarks", "Highlights" })
         {
             <button class="chip @(kind == k ? "active" : "")" @onclick="() => kind = k">@k</button>
         }
@@ -47,7 +47,7 @@
                 <div class="note">
                     @if (found is { } f)
                     {
-                        <a class="stamp" href="@($"course/{f.Course.Id}/{f.Lesson.Id}?t={(int)n.Seconds}")" title="Jump to this moment">
+                        <a class="stamp" href="@(f.Lesson.Kind == LessonKind.Video ? $"course/{f.Course.Id}/{f.Lesson.Id}?t={(int)n.Seconds}" : $"course/{f.Course.Id}/{f.Lesson.Id}")" title="Jump to this moment">
                             @(f.Lesson.Kind == LessonKind.Video ? Format.Clock(Math.Max(n.Seconds, 0.5)) : null)@if (f.Lesson.Kind != LessonKind.Video) { <Icon Name="file-text" /> }
                         </a>
                     }
@@ -56,8 +56,15 @@
                         <span class="stamp" title="Lesson file missing">?</span>
                     }
                     <div class="note-body">
-                        <div class="muted tiny">@if (n.Kind == NoteKind.Bookmark) { <Icon Name="bookmark" /> }@(found?.Lesson.Title ?? n.LessonPath)</div>
-                        <div class="note-text">@(string.IsNullOrWhiteSpace(n.Text) ? "Bookmark" : n.Text)</div>
+                        <div class="muted tiny">@if (n.Kind == NoteKind.Bookmark) { <Icon Name="bookmark" /> }@if (n.Kind == NoteKind.Highlight) { <Icon Name="highlighter" /> }@(found?.Lesson.Title ?? n.LessonPath)</div>
+                        @if (n.Kind == NoteKind.Highlight)
+                        {
+                            <blockquote class="note-text highlight-text">@n.Text</blockquote>
+                        }
+                        else
+                        {
+                            <div class="note-text">@(string.IsNullOrWhiteSpace(n.Text) ? "Bookmark" : n.Text)</div>
+                        }
                     </div>
                     <div class="note-actions">
                         <span class="muted tiny">@Format.Ago(n.UpdatedAt)</span>
@@ -77,7 +84,7 @@
 
     private List<Note> Visible => notes.Where(n =>
         Library.GetCourseByFolder(n.CoursePath) is not { } nc || CourseLibrary.CanAccess(nc, Access)).Where(n =>
-        (kind == "All" || (kind == "Notes") == (n.Kind == NoteKind.Note)) &&
+        (kind switch { "Notes" => n.Kind == NoteKind.Note, "Bookmarks" => n.Kind == NoteKind.Bookmark, "Highlights" => n.Kind == NoteKind.Highlight, _ => true }) &&
         (courseFilter == "" || n.CoursePath == courseFilter) &&
         (query.Trim() == "" || n.Text.Contains(query.Trim(), StringComparison.OrdinalIgnoreCase)
             || (Library.FindByPath(n.LessonPath)?.Lesson.Title.Contains(query.Trim(), StringComparison.OrdinalIgnoreCase) ?? false)))

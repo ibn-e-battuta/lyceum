@@ -1,50 +1,82 @@
-// Reading lessons: select text to ask the AI about it, and have the page read aloud.
-// Works on the lesson frame from outside (it shares Lyceum's origin), so the page itself runs no extra scripts
-// and its Content-Security-Policy stays as strict as before.
+// Reading lessons: select text to ask the AI about it or highlight it, have the page read aloud (carrying on into
+// the next lesson), and count the time spent reading. Works on the lesson frame from outside (it shares Lyceum's
+// origin), so the page itself runs no extra scripts and its Content-Security-Policy stays as strict as before.
 
 let dotnet = null;
 let aiOn = false;
-let askButton = null;
+let bar = null, askBtn = null, markBtn = null;
 let pendingText = "";
+let pendingFrame = null;
 
 const BLOCKS = "h1,h2,h3,h4,h5,h6,p,li,blockquote,dt,dd,figcaption,th,td,summary";
 const SKIP = "pre,nav,header,footer,aside,script,style,noscript,template,button,.crumb,.src";
 const HIGHLIGHT = "lyceum-reading";
+const MARK = "lyceum-hl";
 
 export function canSpeak() { return "speechSynthesis" in window && typeof SpeechSynthesisUtterance === "function"; }
 
-export function init(ref, ai, label) {
+export function init(ref, ai, labels) {
   dotnet = ref;
   aiOn = !!ai;
-  if (!askButton) {
-    askButton = document.createElement("button");
-    askButton.type = "button";
-    askButton.className = "ask-float";
-    askButton.hidden = true;
-    // Keep the selection: a plain click would clear it before the handler runs.
-    askButton.addEventListener("mousedown", (e) => e.preventDefault());
-    askButton.addEventListener("click", () => {
+  if (!bar) {
+    bar = document.createElement("div");
+    bar.className = "ask-float";
+    bar.hidden = true;
+    askBtn = document.createElement("button");
+    markBtn = document.createElement("button");
+    for (const b of [askBtn, markBtn]) {
+      b.type = "button";
+      // Keep the selection: a plain click would clear it before the handler runs.
+      b.addEventListener("mousedown", (e) => e.preventDefault());
+      bar.appendChild(b);
+    }
+    askBtn.addEventListener("click", () => {
       const text = pendingText;
-      hideAsk();
+      hideBar();
       if (text && dotnet) dotnet.invokeMethodAsync("AskAbout", text).catch(() => {});
     });
-    document.body.appendChild(askButton);
+    markBtn.addEventListener("click", () => {
+      const text = pendingText, frame = pendingFrame;
+      if (!text || !frame || !dotnet) return;
+      const sel = frame.contentWindow.getSelection();
+      const doc = frame.contentDocument;
+      // Where on the page it is (0–1), to list highlights in reading order.
+      let at = 0;
+      try {
+        const top = sel.getRangeAt(0).getBoundingClientRect().top + frame.contentWindow.scrollY;
+        at = Math.min(1, Math.max(0, top / Math.max(1, doc.documentElement.scrollHeight)));
+      } catch { /* keep 0 */ }
+      sel.removeAllRanges();
+      hideBar();
+      dotnet.invokeMethodAsync("AddHighlight", text, at).catch(() => {});
+    });
+    document.body.appendChild(bar);
     // The lesson frame's load event doesn't bubble, but it does pass the capture phase.
     document.addEventListener("load", (e) => { if (isLessonFrame(e.target)) hookFrame(e.target); }, true);
     for (const ev of ["mouseup", "keyup", "touchend"]) document.addEventListener(ev, () => setTimeout(() => checkSelection(window, null), 0));
-    document.addEventListener("scroll", hideAsk, true);
+    document.addEventListener("scroll", hideBar, true);
+    for (const ev of ["mousemove", "keydown", "scroll", "wheel", "touchstart", "pointerdown"]) document.addEventListener(ev, active, { capture: true, passive: true });
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flush(); });
+    window.addEventListener("pagehide", flush);
+    setInterval(tick, 1000);
   }
-  askButton.textContent = "✦ " + (label || "Ask AI");
+  const l = typeof labels === "string" ? { ask: labels } : (labels || {});
+  askBtn.textContent = "✦ " + (l.ask || "Ask AI");
+  markBtn.textContent = "🖍 " + (l.highlight || "Highlight");
   document.querySelectorAll(".viewer.article iframe").forEach((f) => { if (f.contentDocument?.readyState === "complete") hookFrame(f); });
 }
 
 export function dispose() {
+  flush();
+  track = null;
   stop();
-  hideAsk();
+  hideBar();
   dotnet = null;
 }
 
 function isLessonFrame(el) { return el?.tagName === "IFRAME" && !!el.closest(".viewer.article"); }
+function lessonFrame() { return document.querySelector(".viewer.article iframe"); }
+function frameShows(frame, lessonId) { return !!frame && !!lessonId && (frame.getAttribute("src") || "").includes(`/lesson/${lessonId}/`); }
 
 function hookFrame(frame) {
   // A new page in the frame: whatever was being read is gone.
@@ -54,10 +86,13 @@ function hookFrame(frame) {
   if (!doc || doc.__lyceumReader) return;
   doc.__lyceumReader = true;
   const style = doc.createElement("style");
-  style.textContent = `.${HIGHLIGHT}{background:rgba(79,195,192,.2)!important;box-shadow:0 0 0 4px rgba(79,195,192,.2)!important;border-radius:4px}`;
+  style.textContent = `.${HIGHLIGHT}{background:rgba(79,195,192,.2)!important;box-shadow:0 0 0 4px rgba(79,195,192,.2)!important;border-radius:4px}`
+    + `mark.${MARK}{background:rgba(255,200,60,.38);color:inherit;border-radius:2px;padding:0 1px}`
+    + `mark.${MARK}.flash{outline:2px solid rgba(255,170,0,.9);outline-offset:2px}`;
   (doc.head || doc.documentElement).appendChild(style);
   for (const ev of ["mouseup", "keyup", "touchend"]) doc.addEventListener(ev, () => setTimeout(() => checkSelection(frame.contentWindow, frame), 0));
-  doc.addEventListener("scroll", hideAsk, true);
+  doc.addEventListener("scroll", hideBar, true);
+  for (const ev of ["mousemove", "keydown", "scroll", "wheel", "touchstart", "pointerdown"]) doc.addEventListener(ev, active, { capture: true, passive: true });
   // While listening, a click on a paragraph continues from there (links still work as links).
   doc.addEventListener("click", (e) => {
     if (!speech || speech.frame !== frame || e.target.closest("a[href]")) return;
@@ -66,41 +101,192 @@ function hookFrame(frame) {
     const i = block ? speech.blocks.indexOf(block) : -1;
     if (i >= 0) { speech.block = i; speech.sentence = 0; speak(); }
   });
+  if (frameShows(frame, marks.lessonId)) applyHighlights(doc);
+  if (track && frameShows(frame, track.lessonId)) track.minSeconds = null;
+  if (pendingPlay && frameShows(frame, pendingPlay.lessonId)) {
+    const rate = pendingPlay.rate;
+    pendingPlay = null;
+    setTimeout(() => play(rate), 400);
+  }
 }
 
-// ---------- select to ask ----------
+// ---------- select to ask or highlight ----------
 
 function checkSelection(win, frame) {
-  if (!aiOn || !askButton) return;
+  if (!bar) return;
+  const canMark = !!frame && !!marks.lessonId && frameShows(frame, marks.lessonId);
+  if (!aiOn && !canMark) return;
   const sel = win.getSelection();
   const text = sel && !sel.isCollapsed ? sel.toString().replace(/\s+/g, " ").trim() : "";
-  if (text.length < 3) { if (win === window || pendingFrame === frame) hideAsk(); return; }
+  if (text.length < 3) { if (win === window || pendingFrame === frame) hideBar(); return; }
   // In Lyceum's own page, only the lesson's text and transcript offer it.
   if (!frame) {
     const node = sel.anchorNode?.nodeType === 1 ? sel.anchorNode : sel.anchorNode?.parentElement;
-    if (!node?.closest("[data-askable]")) { hideAsk(); return; }
+    if (!node?.closest("[data-askable]")) { hideBar(); return; }
   }
+  askBtn.hidden = !aiOn;
+  markBtn.hidden = !canMark;
   const rect = sel.getRangeAt(0).getBoundingClientRect();
   let x = rect.left + rect.width / 2, y = rect.top;
   if (frame) { const f = frame.getBoundingClientRect(); x += f.left; y += f.top; }
   pendingText = text.slice(0, 2000);
   pendingFrame = frame;
-  askButton.hidden = false;
-  const w = askButton.offsetWidth, h = askButton.offsetHeight;
-  askButton.style.left = Math.min(Math.max(8, x - w / 2), window.innerWidth - w - 8) + "px";
-  askButton.style.top = (y - h - 10 < 8 ? y + rect.height + 10 : y - h - 10) + "px";
+  bar.hidden = false;
+  const w = bar.offsetWidth, h = bar.offsetHeight;
+  bar.style.left = Math.min(Math.max(8, x - w / 2), window.innerWidth - w - 8) + "px";
+  bar.style.top = (y - h - 10 < 8 ? y + rect.height + 10 : y - h - 10) + "px";
 }
-let pendingFrame = null;
 
-function hideAsk() {
-  if (askButton) askButton.hidden = true;
+function hideBar() {
+  if (bar) bar.hidden = true;
   pendingText = "";
   pendingFrame = null;
+}
+
+// ---------- highlights ----------
+
+const marks = { lessonId: null, list: [] }; // list: [{ id, text }]
+
+/** The highlights of the lesson on screen; drawn now if its page is loaded, otherwise once it loads. */
+export function setHighlights(lessonId, list) {
+  marks.lessonId = lessonId;
+  marks.list = list || [];
+  const frame = lessonFrame();
+  if (frameShows(frame, lessonId) && frame.contentDocument?.readyState === "complete") applyHighlights(frame.contentDocument);
+}
+
+export function scrollToHighlight(id) {
+  const doc = lessonFrame()?.contentDocument;
+  const m = doc?.querySelector(`mark.${MARK}[data-id="${id}"]`);
+  if (!m) return false;
+  m.scrollIntoView({ block: "center", behavior: "smooth" });
+  doc.querySelectorAll(`mark.${MARK}[data-id="${id}"]`).forEach((n) => {
+    n.classList.add("flash");
+    setTimeout(() => n.classList.remove("flash"), 1600);
+  });
+  return true;
+}
+
+function applyHighlights(doc) {
+  // Start from the clean page.
+  doc.querySelectorAll(`mark.${MARK}`).forEach((m) => {
+    const p = m.parentNode;
+    while (m.firstChild) p.insertBefore(m.firstChild, m);
+    p.removeChild(m);
+    p.normalize();
+  });
+  if (!marks.list.length || !doc.body) return;
+  // The page's text without any whitespace, each character mapped back to its text node: a selection's text
+  // (which has line breaks between blocks) is found the same way, however the page spaces it.
+  const nodes = [], offsets = [];
+  let flat = "";
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) => n.parentElement?.closest("script,style,noscript,template,textarea") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+  });
+  for (let n; (n = walker.nextNode());) {
+    const t = n.data;
+    for (let i = 0; i < t.length; i++) {
+      if (!/\s/.test(t[i])) { flat += t[i]; nodes.push(n); offsets.push(i); }
+    }
+  }
+  // Pieces to wrap, per text node.
+  const pieces = new Map();
+  for (const h of marks.list) {
+    const q = (h.text || "").replace(/\s+/g, "");
+    const at = q ? flat.indexOf(q) : -1;
+    if (at < 0) continue;
+    for (let k = at; k < at + q.length;) {
+      const node = nodes[k];
+      const start = offsets[k];
+      while (k + 1 < at + q.length && nodes[k + 1] === node) k++;
+      const end = offsets[k] + 1;
+      k++;
+      if (!pieces.has(node)) pieces.set(node, []);
+      pieces.get(node).push({ start, end, id: h.id });
+    }
+  }
+  for (const [node, list] of pieces) {
+    // Back to front, so splitting the node keeps the earlier offsets valid; overlaps are merged.
+    list.sort((a, b) => b.start - a.start);
+    let limit = Infinity;
+    for (const p of list) {
+      const end = Math.min(p.end, limit);
+      if (end <= p.start) continue;
+      const r = doc.createRange();
+      r.setStart(node, p.start);
+      r.setEnd(node, end);
+      const m = doc.createElement("mark");
+      m.className = MARK;
+      m.dataset.id = p.id;
+      try { r.surroundContents(m); } catch { continue; }
+      limit = p.start;
+    }
+  }
+}
+
+// ---------- reading time and finishing a lesson ----------
+
+let track = null; // { lessonId, isPage, seconds (not yet reported), total, fraction, ended, minSeconds }
+let lastActive = Date.now();
+function active() { lastActive = Date.now(); }
+
+/** Counts time on a reading lesson (null for none). Reported every 30 seconds and when leaving it. */
+export function trackLesson(lessonId, isPage) {
+  flush();
+  track = lessonId ? { lessonId, isPage: !!isPage, seconds: 0, total: 0, fraction: 0, ended: false, endSent: false, minSeconds: null } : null;
+  active();
+}
+
+function tick() {
+  const t = track;
+  if (!t || document.visibilityState !== "visible") return;
+  const listening = !!speech?.playing;
+  // A PDF's own viewer swallows the mouse and keys, so focus inside it counts as reading for a while longer.
+  const inFrame = document.hasFocus() && document.activeElement?.tagName === "IFRAME";
+  const idleLimit = !t.isPage && inFrame ? 10 * 60_000 : 2 * 60_000;
+  if (!listening && Date.now() - lastActive > idleLimit) return;
+  t.seconds++;
+  t.total++;
+  if (t.isPage && !t.ended) checkEnd(t);
+  if (t.seconds >= 30 || (t.ended && !t.endSent)) flush();
+}
+
+function checkEnd(t) {
+  const frame = lessonFrame();
+  if (!frameShows(frame, t.lessonId)) return;
+  let win, doc;
+  try { win = frame.contentWindow; doc = frame.contentDocument; } catch { return; }
+  if (!doc?.body || doc.readyState !== "complete") return;
+  // Only the lesson's own page: in a multi-page book, the end of chapter one isn't the end of the lesson.
+  try { if (decodeURIComponent(win.location.pathname) !== decodeURIComponent(new URL(frame.src).pathname)) return; } catch { return; }
+  const el = doc.scrollingElement || doc.documentElement;
+  const fraction = Math.min(1, (el.scrollTop + win.innerHeight) / Math.max(1, el.scrollHeight));
+  t.fraction = Math.max(t.fraction, fraction);
+  // Long enough to have read it: a quarter of the time at 250 words a minute, between 10 seconds and 2 minutes.
+  if (t.minSeconds == null) t.minSeconds = Math.min(120, Math.max(10, (doc.body.innerText || "").length / 5 / 250 * 60 * 0.25));
+  if (el.scrollHeight - (el.scrollTop + win.innerHeight) < 48 && t.total >= t.minSeconds) t.ended = true;
+}
+
+/** The page was read to the end (listening finished it). */
+function markEnded() { if (track) { track.ended = true; flush(); } }
+
+function flush() {
+  const t = track;
+  if (!t || !dotnet) return;
+  const sendEnd = t.ended && !t.endSent;
+  if (t.seconds <= 0 && !sendEnd) return;
+  const seconds = t.seconds;
+  t.seconds = 0;
+  if (sendEnd) t.endSent = true;
+  // ReportPosition marks a lesson complete at 92%: the end counts, a partly scrolled page stays below it.
+  const position = sendEnd ? 1 : Math.min(t.fraction, 0.9);
+  dotnet.invokeMethodAsync("ReportPosition", t.lessonId, position, 1, seconds).catch(() => {});
 }
 
 // ---------- listen ----------
 
 let speech = null; // { frame, blocks, block, sentence, sentences, rate, playing, token }
+let pendingPlay = null; // { lessonId, rate }: start reading this lesson as soon as its page loads
 
 function readableBlocks(doc) {
   const root = doc.querySelector("main, article") || doc.body;
@@ -144,7 +330,7 @@ function pickVoice(lang) {
 export function play(rate) {
   if (!canSpeak()) return;
   if (speech) { speech.rate = rate || speech.rate; speak(); return; }
-  const frame = document.querySelector(".viewer.article iframe");
+  const frame = lessonFrame();
   let doc;
   try { doc = frame?.contentDocument; } catch { doc = null; }
   if (!doc) return;
@@ -157,6 +343,16 @@ export function play(rate) {
   speak();
 }
 
+/** Starts reading the given lesson once its page has loaded (listening carries on into the next lesson). */
+export function playWhenLoaded(lessonId, rate) {
+  pendingPlay = { lessonId, rate };
+  const frame = lessonFrame();
+  if (frameShows(frame, lessonId) && frame.contentDocument?.readyState === "complete" && frame.contentDocument.__lyceumReader) {
+    pendingPlay = null;
+    play(rate);
+  }
+}
+
 export function pause() {
   if (!speech) return;
   speech.playing = false;
@@ -166,6 +362,7 @@ export function pause() {
 }
 
 export function stop() {
+  pendingPlay = null;
   if (!speech) return;
   speech.token++;
   speechSynthesis.cancel();
@@ -180,6 +377,16 @@ export function setRate(rate) {
   if (speech.playing) speak();
 }
 
+function finished() {
+  speech.token++;
+  speech = null;
+  markEnded();
+  // "ended" tells the page to carry on with the next lesson; the state is idle again after it.
+  lastState = "ended";
+  dotnet?.invokeMethodAsync("OnReaderState", "ended").catch(() => {});
+  lastState = "idle";
+}
+
 function speak() {
   const s = speech;
   if (!s) return;
@@ -187,7 +394,7 @@ function speak() {
   const token = s.token;
   speechSynthesis.cancel();
   s.doc.querySelectorAll("." + HIGHLIGHT).forEach((n) => n.classList.remove(HIGHLIGHT));
-  if (s.block >= s.blocks.length) { stop(); return; }
+  if (s.block >= s.blocks.length) { finished(); return; }
   const block = s.blocks[s.block];
   if (s.sentence === 0 || !s.sentences) s.sentences = sentencesOf(textOf(block), s.lang);
   if (s.sentence >= s.sentences.length) { s.block++; s.sentence = 0; s.sentences = null; speak(); return; }

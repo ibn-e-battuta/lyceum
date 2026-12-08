@@ -123,9 +123,9 @@ public class LessonProgress
     public DateTime UpdatedAt { get; set; }
 }
 
-public enum NoteKind { Note = 0, Bookmark = 1 }
+public enum NoteKind { Note = 0, Bookmark = 1, Highlight = 2 }
 
-/// <summary>A timestamped note or bookmark on a lesson.</summary>
+/// <summary>A timestamped note or bookmark on a lesson, or a highlighted passage of a reading lesson (Text is the passage, Seconds where it is on the page, 0–1).</summary>
 public class Note
 {
     public int Id { get; set; }
