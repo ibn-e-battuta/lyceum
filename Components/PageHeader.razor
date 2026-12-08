@@ -1,0 +1,19 @@
+@* The top of every page: its title, an optional line under it, and the page's actions on the right. *@
+<header class="page-head">
+    <div class="page-head-text">
+        <h1 class="page-title">@Title</h1>
+        @if (Subtitle is not null) { <span class="muted">@Subtitle</span> }
+    </div>
+    @if (ChildContent is not null) { <div class="page-actions">@ChildContent</div> }
+</header>
+@if (Description is not null) { <p class="page-desc muted">@Description</p> }
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    /// <summary>A short fact next to the title, e.g. "12 courses · 30h".</summary>
+    [Parameter] public RenderFragment? Subtitle { get; set; }
+    /// <summary>One or two sentences under the title.</summary>
+    [Parameter] public RenderFragment? Description { get; set; }
+    /// <summary>Buttons and filters, at the right.</summary>
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

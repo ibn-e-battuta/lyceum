@@ -38,6 +38,7 @@ public sealed partial class CourseLibrary(
     IWebHostEnvironment env,
     IDbContextFactory<ProgressDb> dbFactory,
     MediaProbe probe,
+    ReadingTimes readingTimes,
     ILogger<CourseLibrary> logger) : IDisposable
 {
     public const string ManifestFile = "course.json";
@@ -71,6 +72,8 @@ public sealed partial class CourseLibrary(
     };
 
     private readonly ConcurrentDictionary<string, double?> _durationCache = new();
+    /// <summary>Every Markdown/HTML lesson seen by the current scan, for <see cref="ReadingTimes"/>.</summary>
+    private ConcurrentBag<(string Key, string Path)> _pages = [];
     private readonly SemaphoreSlim _scanLock = new(1, 1);
     private readonly List<FileSystemWatcher> _watchers = [];
     private CancellationTokenSource? _debounce;
@@ -300,7 +303,10 @@ public sealed partial class CourseLibrary(
             var libraries = await LoadLibrariesAsync();
             var librariesChanged = !libraries.SequenceEqual(_snapshot.Libraries);
             var previous = _snapshot;
+            _pages = [];
             var snapshot = await Task.Run(() => Scan(libraries));
+            // New or changed pages get their reading time measured in the background, then show it after a rescan.
+            readingTimes.Measure(_pages.ToList(), () => _ = RescanAsync());
             _snapshot = snapshot;
             if (librariesChanged && (_watchers.Count > 0 || _timer is not null)) RestartWatchers();
 
@@ -557,9 +563,16 @@ public sealed partial class CourseLibrary(
             var info = new FileInfo(f);
             var kind = videoSet.Contains(f) ? LessonKind.Video : LessonKind.Article;
             var rel = lib.KeyPrefix + Path.GetRelativePath(lib.Root, f);
-            double? duration = kind == LessonKind.Video
-                ? _durationCache.GetOrAdd($"{f}|{info.Length}|{info.LastWriteTimeUtc.Ticks}", _ => Mp4Duration.TryRead(f) ?? probe.Duration(f))
-                : null;
+            double? duration = null;
+            if (kind == LessonKind.Video)
+                duration = _durationCache.GetOrAdd($"{f}|{info.Length}|{info.LastWriteTimeUtc.Ticks}", _ => Mp4Duration.TryRead(f) ?? probe.Duration(f));
+            else if (Path.GetExtension(f).ToLowerInvariant() is ".html" or ".htm" or ".md" or ".markdown")
+            {
+                // A reading lesson's "duration" is the time it takes to read (once measured).
+                var key = ReadingTimes.Key(info);
+                duration = readingTimes.Get(key);
+                _pages.Add((key, f));
+            }
             string? subtitle = null;
             var stem = Path.GetFileNameWithoutExtension(f);
             if (kind == LessonKind.Video)

@@ -20,17 +20,15 @@
 <main class="home">
     @if (AllCourses.Count == 0)
     {
-        <div class="empty">
-            <h1>@L["No courses found"]</h1>
+        <EmptyState Title="@L["No courses found"]" IconName="folder">
             <p>Put each course in its own folder inside <code>@Library.RootPath</code>. New folders show up automatically.</p>
-        </div>
+        </EmptyState>
     }
     else
     {
-        <div class="page-head">
-            <h1 class="page-title">@L["My courses"]</h1>
-            <span class="muted">@L["{0} courses", AllCourses.Count] · @Format.Long(AllCourses.Sum(c => c.TotalSeconds))</span>
-        </div>
+        <PageHeader Title="@L["My courses"]">
+            <Subtitle>@L["{0} courses", AllCourses.Count] · @Format.Long(AllCourses.Sum(c => c.TotalSeconds))</Subtitle>
+        </PageHeader>
 
         <div class="library-toolbar">
             <div class="chips">

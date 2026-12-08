@@ -73,9 +73,11 @@ public sealed class StatsService(IDbContextFactory<ProgressDb> dbFactory, Course
             var stats = ProgressService.Stats(course, p);
             var remaining = course.AllLessons.Sum(l =>
             {
-                if (l.Kind != LessonKind.Video || l.DurationSeconds is null) return 0;
+                if (l.DurationSeconds is null) return 0;
                 var lp = p.GetValueOrDefault(l.RelativePath);
                 if (lp?.Completed == true) return 0;
+                // A reading lesson's position is how far down the page you got (0–1); a video's is in seconds.
+                if (l.Kind == LessonKind.Article) return l.DurationSeconds.Value * (1 - Math.Clamp(lp?.PositionSeconds ?? 0, 0, 1));
                 return Math.Max(0, l.DurationSeconds.Value - (lp?.PositionSeconds ?? 0));
             });
             DateOnly? finish = null;

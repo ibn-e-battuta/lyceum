@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Lyceum.Services;
 
 public sealed record CommentView(int Id, int UserId, string Author, string Text, double? Seconds, DateTime CreatedAt);
-public sealed record SharedNoteView(int Id, int UserId, string Author, string LessonPath, NoteKind Kind, double Seconds, string Text, DateTime UpdatedAt);
+public sealed record SharedNoteView(int Id, int UserId, string Author, string LessonPath, NoteKind Kind, double Seconds, string Text, DateTime UpdatedAt, string? Quote = null);
 
 /// <summary>Household discussion: comments on lessons, and notes people chose to share.</summary>
 public sealed class CommentService(IDbContextFactory<ProgressDb> dbFactory)
@@ -56,7 +56,7 @@ public sealed class CommentService(IDbContextFactory<ProgressDb> dbFactory)
         var names = await NamesAsync(db);
         return (await db.Notes.AsNoTracking().Where(n => n.CoursePath == course.FolderName && n.Shared && n.UserId != exceptUserId)
                 .OrderBy(n => n.LessonPath).ThenBy(n => n.Seconds).ToListAsync())
-            .Select(n => new SharedNoteView(n.Id, n.UserId, names.GetValueOrDefault(n.UserId, "?"), n.LessonPath, n.Kind, n.Seconds, n.Text, n.UpdatedAt)).ToList();
+            .Select(n => new SharedNoteView(n.Id, n.UserId, names.GetValueOrDefault(n.UserId, "?"), n.LessonPath, n.Kind, n.Seconds, n.Text, n.UpdatedAt, n.Quote)).ToList();
     }
 
     public async Task SetNoteSharedAsync(int userId, int noteId, bool shared)

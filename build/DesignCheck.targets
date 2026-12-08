@@ -1,0 +1,60 @@
+<Project>
+  <!--
+    Keeps the stylesheet on the design system (wwwroot/tokens.css): the build fails when wwwroot/app.css uses
+    a raw colour, a shadow, or a spacing / text size / corner that isn't a token. Values on the scale are
+    the sp, fs, radius and shadow variables; 0, 1px and 2px are fine for hairlines.
+    See /admin/design for the whole system.
+  -->
+  <UsingTask TaskName="DesignCheck" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Files ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Text.RegularExpressions" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var colour = new Regex(@"#[0-9a-fA-F]{3,8}\b|\b(rgba?|hsla?|hwb|oklch|oklab|lab|lch)\(|(?<![\w-])(white|black|red|green|blue|gray|grey|orange|yellow|purple|pink)(?![\w-])", RegexOptions.IgnoreCase);
+        var px = new Regex(@"(?<![\w.-])(\d*\.?\d+)px");
+        var decl = new Regex(@"(?<![\w-])(-?-?[a-z][a-z-]*)\s*:\s*([^;{}]+)");
+        foreach (var item in Files)
+        {
+          var path = item.ItemSpec;
+          var text = File.ReadAllText(path);
+          // Blank out comments and data: URLs, keeping line numbers.
+          text = Regex.Replace(text, @"/\*.*?\*/", m => Regex.Replace(m.Value, @"[^\n]", " "), RegexOptions.Singleline);
+          text = Regex.Replace(text, @"url\(""data:[^""]*""\)", m => new string(' ', m.Length));
+          var lines = text.Split('\n');
+          for (var i = 0; i < lines.Length; i++)
+          {
+            foreach (Match d in decl.Matches(lines[i]))
+            {
+              var prop = d.Groups[1].Value;
+              var value = d.Groups[2].Value;
+              if (prop.StartsWith("--")) continue;
+              string problem = null;
+              if (colour.IsMatch(value)) problem = "a raw colour; use a colour token";
+              else if (prop == "box-shadow" && !Regex.IsMatch(value.Trim(), @"^(none|var\(--shadow-[\w-]+\)|inset .*var\(--|0 0 0 \d+px var\(--)")) problem = "a raw shadow; use var(--shadow-sm|md|lg)";
+              else if (prop.StartsWith("padding") || prop.StartsWith("margin") || prop is "gap" or "row-gap" or "column-gap")
+              {
+                foreach (Match m in px.Matches(value))
+                  if (double.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) > 2) { problem = m.Value + " spacing; use var(--sp-*)"; break; }
+              }
+              else if (prop == "font-size" && px.IsMatch(value) && !value.Contains("clamp(")) problem = "a px text size; use var(--fs-*)";
+              else if (prop == "font" && Regex.IsMatch(value, @"\d+px")) problem = "a px text size; use var(--fs-*)";
+              else if (prop.EndsWith("radius") && px.IsMatch(value)) problem = "a px corner; use var(--radius-*)";
+              if (problem != null)
+                Log.LogError("design", "DS001", null, path, i + 1, d.Index + 1, 0, 0, "{0}: {1}", prop, problem);
+            }
+          }
+        }
+        return !Log.HasLoggedErrors;
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="DesignCheck" BeforeTargets="Build" Inputs="wwwroot/app.css" Outputs="$(IntermediateOutputPath)design-check.stamp">
+    <DesignCheck Files="wwwroot/app.css" />
+    <Touch Files="$(IntermediateOutputPath)design-check.stamp" AlwaysCreate="true" />
+  </Target>
+</Project>

@@ -1,0 +1,14 @@
+@* What a page or list shows when there is nothing in it yet: an icon, a title, a sentence and maybe a link. *@
+<div class="empty @(Compact ? "small" : "")">
+    <Icon Name="@IconName" Class="big empty-icon" />
+    @if (Compact) { <h2>@Title</h2> } else { <h1>@Title</h1> }
+    @ChildContent
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter] public string IconName { get; set; } = "compass";
+    /// <summary>Inside a page with other content (smaller margins, h2 title).</summary>
+    [Parameter] public bool Compact { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

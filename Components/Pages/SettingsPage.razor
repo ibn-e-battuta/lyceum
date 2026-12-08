@@ -27,7 +27,7 @@
 <TopNav />
 
 <main class="home narrow settings">
-    <h1 class="page-title">@L["Settings"]</h1>
+    <PageHeader Title="@L["Settings"]" />
     <nav class="settings-nav">
         <a href="settings#account">@L["Account"]</a>
         <a href="settings#api">@L["API keys"]</a>
@@ -308,10 +308,10 @@
             <h2>@L["Transcripts & subtitles"]</h2>
             <p class="muted tiny">@L["Subtitle files (.srt/.vtt) next to a video are used automatically. Everything else can be transcribed on this server with Whisper — nothing is uploaded."]</p>
             <ul class="checklist">
-                <li class="@(Tools.Ffmpeg is null ? "bad" : "ok")">ffmpeg — @(Tools.Ffmpeg ?? L["not found"])</li>
-                <li class="@(Tools.Whisper is null ? "bad" : "ok")">whisper.cpp — @(Tools.Whisper ?? L["not found"])</li>
+                <li class="@(Tools.Ffmpeg is null ? "bad" : "ok")"><Icon Name="@(Tools.Ffmpeg is null ? "x" : "check")" />ffmpeg — @(Tools.Ffmpeg ?? L["not found"])</li>
+                <li class="@(Tools.Whisper is null ? "bad" : "ok")"><Icon Name="@(Tools.Whisper is null ? "x" : "check")" />whisper.cpp — @(Tools.Whisper ?? L["not found"])</li>
                 <li class="@(Tools.ModelPresent ? "ok" : "bad")">
-                    @L["Speech model"]
+                    <Icon Name="@(Tools.ModelPresent ? "check" : "x")" />@L["Speech model"]
                     <select @bind="server.WhisperModel" @bind:after="SaveServer">
                         @foreach (var (file, label) in WhisperModels) { <option value="@file">@label</option> }
                     </select>
@@ -376,6 +376,8 @@
                 <label class="field"><span>@L["Embedding model (for search by meaning)"]</span><input @bind="aiEmbedding" placeholder="nomic-embed-text" /></label>
                 <label class="field"><span>@L["API key (if needed)"]</span><input type="password" @bind="aiKey" autocomplete="off" placeholder="@(string.IsNullOrEmpty(ai.ApiKey) ? "" : "••••••••")" /></label>
             </div>
+            <label class="toggle"><input type="checkbox" @bind="aiPrepare" /> @L["When someone starts a course, write its summaries, quizzes and flashcards in the background"]</label>
+            <p class="muted tiny">@L["One lesson at a time, pausing while anyone is asking a question. Lessons need text first: a transcript or a reading page."]</p>
             <div class="row">
                 <button class="btn primary small" @onclick="SaveAi">@L["Save"]</button>
                 <button class="btn ghost small" @onclick="TestAi" disabled="@testingAi">@(testingAi ? L["Testing…"] : L["Test connection"])</button>
@@ -602,6 +604,7 @@
     private string aiBaseUrl = "", aiModel = "", aiKey = "";
     private bool aiOn;
     private string aiEmbedding = "";
+    private bool aiPrepare = true;
     private string? aiMessage;
     private bool aiFailed, testingAi;
 
@@ -654,6 +657,7 @@
             aiBaseUrl = ai.BaseUrl;
             aiOn = ai.Enabled;
             aiEmbedding = ai.EmbeddingModel ?? "";
+            aiPrepare = ai.PrepareCourses;
             aiModel = ai.Model;
             notify = await AppSettings.GetAsync<NotificationSettings>();
             var b = await AppSettings.GetAsync<BackupSettings>();
@@ -847,7 +851,7 @@
         if (goalFailed || Me?.ReminderUrl is null) return;
         var (title, msg, link) = await Reminders.ComposeAsync(Me, force: true);
         var token = (await Users.FindForSignInAsync(UserId))?.ReminderToken;
-        var err = await Reminders.SendAsync(Me.ReminderUrl, token, title ?? "Lyceum", msg ?? "Reminders work. 🎉", link, allowPrivate: IsAdmin);
+        var err = await Reminders.SendAsync(Me.ReminderUrl, token, title ?? "Lyceum", msg ?? "Reminders work.", link, allowPrivate: IsAdmin);
         goalFailed = err is not null;
         goalMessage = err is null ? L["Sent. Check your device."] : L["Failed: {0}", err];
     }
@@ -1042,6 +1046,7 @@
         ai = ai with
         {
             Enabled = aiOn,
+            PrepareCourses = aiPrepare,
             EmbeddingModel = string.IsNullOrWhiteSpace(aiEmbedding) ? null : aiEmbedding.Trim(),
             BaseUrl = string.IsNullOrWhiteSpace(aiBaseUrl) ? "http://localhost:11434/v1" : aiBaseUrl.Trim().TrimEnd('/'),
             Model = string.IsNullOrWhiteSpace(aiModel) ? "llama3.2" : aiModel.Trim(),
@@ -1126,7 +1131,7 @@
     private async Task TestTarget(NotificationTarget t)
     {
         if (!IsAdmin) return;
-        var err = await Notifications.SendToAsync(t, new Notification("test", "Lyceum test", "Notifications from Lyceum work. 🎉", "/", null));
+        var err = await Notifications.SendToAsync(t, new Notification("test", "Lyceum test", "Notifications from Lyceum work.", "/", null));
         notifyFailed = err is not null;
         notifyMessage = err is null ? L["Sent. Check your device."] : L["Failed: {0}", err];
     }

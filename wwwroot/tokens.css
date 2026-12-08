@@ -1,0 +1,119 @@
+/*
+ * Lyceum design tokens: the only place raw colours, sizes and spacing live.
+ * app.css uses these names; the build (build/DesignCheck.targets) fails if it uses a raw value instead.
+ *
+ * Themes: each colour is light-dark(light, dark). The page follows the system unless the theme button
+ * sets data-theme on <html>.
+ */
+:root {
+  color-scheme: light dark;
+
+  /* ---- colour: surfaces ---- */
+  --bg:          light-dark(#f3f8f9, #0e1a1d);
+  --panel:       light-dark(#ffffff, #142428);
+  --panel-2:     light-dark(#e9f2f4, #1a2e33);
+  --field-bg:    light-dark(#ffffff, #1a2e33);
+  --hover:       light-dark(#e2eef1, #1f363c);
+  --hover-soft:  light-dark(rgb(0 0 0 / .035), rgb(255 255 255 / .04));
+  --topbar:      light-dark(rgb(255 255 255 / .9), rgb(14 26 29 / .92));
+  --overlay:     light-dark(rgb(255 255 255 / .97), rgb(14 26 29 / .95));
+  --line:        light-dark(#d6e4e8, #24393f);
+  --line-strong: light-dark(#bfd2d8, #2f4a51);
+
+  /* ---- colour: text ---- */
+  --text:  light-dark(#13242b, #e4eff1);
+  --muted: light-dark(#557079, #8fa9b0);
+
+  /* ---- colour: roles ---- */
+  --accent:     light-dark(#0b7a7d, #4fc3c0);
+  --accent-2:   light-dark(#086568, #7dd8d3);
+  --on-accent:  light-dark(#ffffff, #06292a);
+  --good:       light-dark(#16975f, #3ccf8e);
+  --on-good:    light-dark(#ffffff, #06291a);
+  --amber:      light-dark(#b07800, #ffc94d);
+  --bad:        light-dark(#c42b45, #ff8a9a);
+  --bad-bg:     light-dark(#fde8ec, #3b1d24);
+  --danger:     #c2334d;
+  --on-danger:  #ffffff;
+  --highlight:  #f5b82e;
+
+  /* Tints of the role colours, for selected rows, badges and soft buttons. */
+  --accent-tint:        color-mix(in srgb, var(--accent) 16%, transparent);
+  --accent-tint-strong: color-mix(in srgb, var(--accent) 30%, transparent);
+  --good-tint:          color-mix(in srgb, var(--good) 14%, transparent);
+  --good-tint-strong:   color-mix(in srgb, var(--good) 35%, transparent);
+
+  /* ---- colour: over video and pictures (the same in both themes) ---- */
+  --media-bg:        #000000;
+  --on-media:        #ffffff;
+  --on-media-muted:  #b8c0cc;
+  --on-media-faint:  rgb(255 255 255 / .2);
+  --scrim:           rgb(0 0 0 / .5);
+  --scrim-strong:    rgb(0 0 0 / .75);
+
+  /* ---- colour: the printed certificate (always on paper) ---- */
+  --cert-paper:     #fffdf8;
+  --cert-ink:       #1d1a16;
+  --cert-muted:     #6b6255;
+  --cert-gold:      #b89b5e;
+  --cert-gold-soft: #d9c79b;
+  --cert-seal-from: #d8b45c;
+  --cert-seal-to:   #a8822c;
+  --cert-brand:     #0b7a7d;
+
+  /* ---- shadows ---- */
+  --shadow-color: light-dark(rgb(16 40 48 / .16), rgb(0 0 0 / .45));
+  --shadow-sm: 0 2px 6px var(--shadow-color);
+  --shadow-md: 0 8px 24px var(--shadow-color);
+  --shadow-lg: 0 20px 56px var(--shadow-color);
+
+  /* ---- spacing: a 4px grid; the number is the multiple of 4 ---- */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --sp-12: 48px;
+  --sp-16: 64px;
+
+  /* ---- type ---- */
+  --font-sans: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, Menlo, monospace;
+  --font-serif: Georgia, "Times New Roman", serif;
+  --fs-xs: 12px;      /* captions, badges, meta */
+  --fs-sm: 13px;      /* secondary text, compact controls */
+  --fs-base: 14px;    /* body */
+  --fs-md: 16px;      /* card titles, brand */
+  --fs-lg: 18px;      /* section headings */
+  --fs-xl: 22px;      /* page sub-titles, big numbers */
+  --fs-2xl: 28px;     /* page titles */
+  --fs-display: 40px; /* placeholder initials */
+
+  /* ---- corners ---- */
+  --radius-xs: 4px;     /* bars, small marks */
+  --radius-sm: 6px;     /* badges, menu items */
+  --radius-md: 8px;     /* controls */
+  --radius-lg: 12px;    /* cards and panels */
+  --radius-xl: 16px;    /* dialogs */
+  --radius-pill: 999px;
+
+  /* ---- icons (Lucide sprite) ---- */
+  --icon-xs: 12px;
+  --icon-sm: 16px;
+  --icon-md: 20px;
+  --icon-lg: 32px;
+  --icon-xl: 44px;
+
+  /* ---- controls ---- */
+  --control-h: 38px;    /* text boxes, drop-downs, buttons */
+  --control-h-sm: 32px; /* inside list rows and tables */
+  --control-h-lg: 44px;
+  --topbar-h: 60px;
+
+  /* ---- motion ---- */
+  --dur-fast: .15s;
+  --dur: .25s;
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }

@@ -78,8 +78,15 @@ public sealed partial class AiService(
         }
     }
 
+    private int _activeChats;
+    /// <summary>Answers being written for someone right now; background work waits for them.</summary>
+    public int ActiveChats => Volatile.Read(ref _activeChats);
+
     public async IAsyncEnumerable<string> StreamAsync(IEnumerable<ChatTurn> messages, [EnumeratorCancellation] CancellationToken ct = default)
     {
+        Interlocked.Increment(ref _activeChats);
+        try
+        {
         var (http, cfg) = await ClientAsync();
         using (http)
         {
@@ -106,6 +113,8 @@ public sealed partial class AiService(
                 if (!string.IsNullOrEmpty(piece)) yield return piece;
             }
         }
+        }
+        finally { Interlocked.Decrement(ref _activeChats); }
     }
 
     /// <summary>Checks the connection and model. Returns null when it works, else what went wrong.</summary>

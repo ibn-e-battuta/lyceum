@@ -219,6 +219,56 @@ namespace Lyceum.Data.Migrations
                     b.ToTable("Users");
                 });
 
+            modelBuilder.Entity("Lyceum.Data.AskEntry", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Answer")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Conversation")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CoursePath")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LessonPath")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Question")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Quote")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Shared")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Sources")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CoursePath", "Shared");
+
+                    b.HasIndex("UserId", "CoursePath");
+
+                    b.ToTable("Questions", (string)null);
+                });
+
             modelBuilder.Entity("Lyceum.Data.CourseMeta", b =>
                 {
                     b.Property<int>("UserId")
@@ -459,6 +509,9 @@ namespace Lyceum.Data.Migrations
 
                     b.Property<string>("LessonPath")
                         .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Quote")
                         .HasColumnType("TEXT");
 
                     b.Property<double>("Seconds")

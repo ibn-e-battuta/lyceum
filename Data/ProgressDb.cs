@@ -135,10 +135,32 @@ public class Note
     public string LessonPath { get; set; } = "";
     public double Seconds { get; set; }
     public string Text { get; set; } = "";
+    /// <summary>For a note written about selected text: the passage it is about.</summary>
+    public string? Quote { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
     /// <summary>Visible to everyone in the household who can open the course.</summary>
     public bool Shared { get; set; }
+}
+
+/// <summary>A question someone asked the AI about a course, with its answer. Private unless shared with the household.</summary>
+public class AskEntry
+{
+    public int Id { get; set; }
+    public int UserId { get; set; }
+    public string CoursePath { get; set; } = "";
+    /// <summary>The lesson that was open when it was asked.</summary>
+    public string? LessonPath { get; set; }
+    /// <summary>Questions asked one after another, as follow-ups, share a conversation id.</summary>
+    public string Conversation { get; set; } = "";
+    public string Question { get; set; } = "";
+    /// <summary>The passage selected in the lesson, when the question was about one.</summary>
+    public string? Quote { get; set; }
+    public string Answer { get; set; } = "";
+    /// <summary>JSON list of the sources the answer cites: number, lesson path, start.</summary>
+    public string Sources { get; set; } = "[]";
+    public bool Shared { get; set; }
+    public DateTime CreatedAt { get; set; }
 }
 
 /// <summary>A household comment on a lesson, optionally at a moment in the video.</summary>
@@ -274,6 +296,7 @@ public class ProgressDb(DbContextOptions<ProgressDb> options) : DbContext(option
     public DbSet<GuestLink> GuestLinks => Set<GuestLink>();
     public DbSet<ReviewCard> ReviewCards => Set<ReviewCard>();
     public DbSet<PassageEmbedding> Embeddings => Set<PassageEmbedding>();
+    public DbSet<AskEntry> Questions => Set<AskEntry>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -328,6 +351,12 @@ public class ProgressDb(DbContextOptions<ProgressDb> options) : DbContext(option
             e.HasIndex(c => new { c.UserId, c.Front });
         });
         b.Entity<PassageEmbedding>().HasIndex(p => new { p.LessonPath, p.Model });
+        b.Entity<AskEntry>(e =>
+        {
+            e.ToTable("Questions");
+            e.HasIndex(q => new { q.UserId, q.CoursePath });
+            e.HasIndex(q => new { q.CoursePath, q.Shared });
+        });
     }
 }
 

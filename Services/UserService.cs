@@ -355,6 +355,7 @@ public sealed class UserService(IDbContextFactory<ProgressDb> dbFactory, ILogger
         await db.ReviewCards.Where(c => c.UserId == userId).ExecuteDeleteAsync();
         await db.Progress.Where(p => p.UserId == userId).ExecuteDeleteAsync();
         await db.Notes.Where(p => p.UserId == userId).ExecuteDeleteAsync();
+        await db.Questions.Where(p => p.UserId == userId).ExecuteDeleteAsync();
         await db.WatchDays.Where(p => p.UserId == userId).ExecuteDeleteAsync();
         await db.CourseMeta.Where(p => p.UserId == userId).ExecuteDeleteAsync();
         var pathIds = await db.Paths.Where(p => p.UserId == userId).Select(p => p.Id).ToListAsync();

@@ -23,4 +23,6 @@
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.15" />
   </ItemGroup>
 
+  <!-- Fails the build when app.css leaves the design system (see build/DesignCheck.targets). -->
+  <Import Project="build/DesignCheck.targets" Condition="Exists('build/DesignCheck.targets')" />
 </Project>

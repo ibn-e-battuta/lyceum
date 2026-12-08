@@ -1,53 +1,57 @@
 @page "/notes"
 @inherits AppPage
 @inject UserDataService UserData
+@inject QuestionService Questions
 @inject CourseLibrary Library
 
-<PageTitle>My notes · Lyceum</PageTitle>
+<PageTitle>My study · Lyceum</PageTitle>
 
 <TopNav>
-    <input class="search" type="search" placeholder="Search notes…" @bind="query" @bind:event="oninput" />
+    <input class="search" type="search" placeholder="Search notes and questions…" @bind="query" @bind:event="oninput" />
 </TopNav>
 
 <main class="home narrow">
-    <div class="page-head">
-        <h1 class="page-title">My notes</h1>
-        <a class="btn ghost" href="api/notes.md" download><Icon Name="download" /> Export all as Markdown</a>
-    </div>
+    <PageHeader Title="My study">
+        <Description>Everything you kept while studying: notes, bookmarks, highlights and the questions you asked the AI. Only you see them, unless you share one with the household.</Description>
+        <ChildContent><a class="btn ghost" href="api/notes.md" download><Icon Name="download" /> Export all as Markdown</a></ChildContent>
+    </PageHeader>
 
     <div class="chips">
-        @foreach (var k in new[] { "All", "Notes", "Bookmarks", "Highlights" })
+        @foreach (var k in new[] { "All", "Notes", "Bookmarks", "Highlights", "Questions" })
         {
-            <button class="chip @(kind == k ? "active" : "")" @onclick="() => kind = k">@k</button>
+            <button class="chip @(kind == k ? "active" : "")" @onclick="() => kind = k">@k <span class="muted tiny">@Count(k)</span></button>
         }
         <select class="push" @bind="courseFilter">
             <option value="">All courses</option>
-            @foreach (var c in Library.CoursesFor(Access).Where(c => notes.Any(n => n.CoursePath == c.FolderName)))
+            @foreach (var c in Library.CoursesFor(Access).Where(c => notes.Any(n => n.CoursePath == c.FolderName) || questions.Any(q => q.CoursePath == c.FolderName)))
             {
                 <option value="@c.FolderName">@c.Title</option>
             }
         </select>
     </div>
 
-    @if (Visible.Count == 0)
+    @if (Visible.Count == 0 && VisibleQuestions.Count == 0)
     {
-        <div class="empty small">
-            <p class="muted">No notes yet. While watching a lesson, open the <strong>Notes</strong> tab, or press <kbd>B</kbd> to bookmark a moment.</p>
-        </div>
+        <EmptyState Title="Nothing here yet" IconName="notebook-pen" Compact="true">
+            <p class="muted">In a lesson, use the <strong>Notes</strong> tab, press <kbd>B</kbd> to bookmark a moment, select text to highlight it or take a note, or ask the AI in the <strong>Study</strong> tab.</p>
+        </EmptyState>
     }
 
-    @foreach (var group in Visible.GroupBy(n => n.CoursePath))
+    @foreach (var path in Visible.Select(n => n.CoursePath).Concat(VisibleQuestions.Select(q => q.CoursePath)).Distinct()
+                  .OrderBy(p => Library.GetCourseByFolder(p)?.Title ?? p))
     {
-        var course = Library.GetCourseByFolder(group.Key);
+        var course = Library.GetCourseByFolder(path);
+        var courseNotes = Visible.Where(n => n.CoursePath == path).OrderBy(n => LessonIndex(course, n.LessonPath)).ThenBy(n => n.Seconds).ToList();
+        var courseQuestions = VisibleQuestions.Where(q => q.CoursePath == path).ToList();
         <section class="note-group">
-            <h2>@(course?.Title ?? group.Key) <span class="muted tiny">@group.Count()</span></h2>
-            @foreach (var n in group.OrderBy(n => LessonIndex(course, n)).ThenBy(n => n.Seconds))
+            <h2>@(course?.Title ?? path) <span class="muted tiny">@(courseNotes.Count + courseQuestions.Count)</span></h2>
+            @foreach (var n in courseNotes)
             {
                 var found = Library.FindByPath(n.LessonPath);
                 <div class="note">
                     @if (found is { } f)
                     {
-                        <a class="stamp" href="@(f.Lesson.Kind == LessonKind.Video ? $"course/{f.Course.Id}/{f.Lesson.Id}?t={(int)n.Seconds}" : $"course/{f.Course.Id}/{f.Lesson.Id}")" title="Jump to this moment">
+                        <a class="stamp" href="@(f.Lesson.Kind == LessonKind.Video ? $"course/{f.Course.Id}/{f.Lesson.Id}?t={(int)n.Seconds}" : $"course/{f.Course.Id}/{f.Lesson.Id}")" title="Open the lesson">
                             @(f.Lesson.Kind == LessonKind.Video ? Format.Clock(Math.Max(n.Seconds, 0.5)) : null)@if (f.Lesson.Kind != LessonKind.Video) { <Icon Name="file-text" /> }
                         </a>
                     }
@@ -63,6 +67,7 @@
                         }
                         else
                         {
+                            @if (n.Quote is not null) { <blockquote class="qa-quote note-quote">@n.Quote</blockquote> }
                             <div class="note-text">@(string.IsNullOrWhiteSpace(n.Text) ? "Bookmark" : n.Text)</div>
                         }
                     </div>
@@ -72,37 +77,101 @@
                     </div>
                 </div>
             }
+            @foreach (var q in courseQuestions)
+            {
+                var asked = q.LessonPath is null ? null : Library.FindByPath(q.LessonPath);
+                var srcs = SourcesOf(q);
+                <div class="note">
+                    @if (course is not null)
+                    {
+                        <a class="stamp" href="@(asked is { } a ? $"course/{a.Course.Id}/{a.Lesson.Id}" : $"course/{course.Id}")" title="Open the course"><Icon Name="message-square" /></a>
+                    }
+                    else
+                    {
+                        <span class="stamp"><Icon Name="message-square" /></span>
+                    }
+                    <div class="note-body">
+                        <div class="muted tiny">Question@(asked is { } al ? $" · asked in {al.Lesson.Title}" : "")</div>
+                        <div class="note-text"><strong>@q.Question</strong></div>
+                        @if (q.Quote is not null) { <blockquote class="qa-quote note-quote">@q.Quote</blockquote> }
+                        <details class="qa-a">
+                            <summary class="muted tiny">Show answer</summary>
+                            <div class="answer md">@Md.Render(q.Answer, n => srcs.FirstOrDefault(s => s.Number == n)?.Href)</div>
+                        </details>
+                    </div>
+                    <div class="note-actions">
+                        <span class="muted tiny">@Format.Ago(q.CreatedAt)</span>
+                        <button class="icon-btn @(q.Shared ? "on" : "")" title="@(q.Shared ? "Shared with the household — click to make private" : "Private — click to share with the household")" @onclick="() => ToggleShare(q)"><Icon Name="@(q.Shared ? "users" : "lock")" /></button>
+                        <button class="icon-btn" title="Delete" @onclick="() => DeleteQuestion(q)"><Icon Name="trash-2" /></button>
+                    </div>
+                </div>
+            }
         </section>
     }
 </main>
 
 @code {
     private List<Note> notes = [];
+    private List<AskEntry> questions = [];
+    private readonly Dictionary<int, List<AiSource>> sources = [];
     private string query = "";
     private string kind = "All";
     private string courseFilter = "";
 
-    private List<Note> Visible => notes.Where(n =>
-        Library.GetCourseByFolder(n.CoursePath) is not { } nc || CourseLibrary.CanAccess(nc, Access)).Where(n =>
+    private bool Allowed(string coursePath) => Library.GetCourseByFolder(coursePath) is not { } c || CourseLibrary.CanAccess(c, Access);
+    private bool Matches(string text) => query.Trim() == "" || text.Contains(query.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    private List<Note> Visible => kind == "Questions" ? [] : notes.Where(n => Allowed(n.CoursePath)).Where(n =>
         (kind switch { "Notes" => n.Kind == NoteKind.Note, "Bookmarks" => n.Kind == NoteKind.Bookmark, "Highlights" => n.Kind == NoteKind.Highlight, _ => true }) &&
         (courseFilter == "" || n.CoursePath == courseFilter) &&
-        (query.Trim() == "" || n.Text.Contains(query.Trim(), StringComparison.OrdinalIgnoreCase)
-            || (Library.FindByPath(n.LessonPath)?.Lesson.Title.Contains(query.Trim(), StringComparison.OrdinalIgnoreCase) ?? false)))
+        (Matches(n.Text) || Matches(n.Quote ?? "") || Matches(Library.FindByPath(n.LessonPath)?.Lesson.Title ?? "")))
         .ToList();
+
+    private List<AskEntry> VisibleQuestions => kind is not ("All" or "Questions") ? [] : questions.Where(q => Allowed(q.CoursePath)).Where(q =>
+        (courseFilter == "" || q.CoursePath == courseFilter) && (Matches(q.Question) || Matches(q.Answer) || Matches(q.Quote ?? "")))
+        .ToList();
+
+    private int Count(string k) => k switch
+    {
+        "Notes" => notes.Count(n => n.Kind == NoteKind.Note),
+        "Bookmarks" => notes.Count(n => n.Kind == NoteKind.Bookmark),
+        "Highlights" => notes.Count(n => n.Kind == NoteKind.Highlight),
+        "Questions" => questions.Count,
+        _ => notes.Count + questions.Count,
+    };
 
     protected override async Task OnInitializedAsync()
     {
         await EnsureUserAsync();
         if (SendGuestToCourse()) return;
         notes = await UserData.AllNotesAsync(UserId);
+        questions = await Questions.AllAsync(UserId);
     }
 
-    private static int LessonIndex(Course? c, Note n) =>
-        c is null ? 0 : c.AllLessons.Select((l, i) => (l, i)).FirstOrDefault(x => x.l.RelativePath == n.LessonPath).i;
+    private List<AiSource> SourcesOf(AskEntry q)
+    {
+        if (!sources.TryGetValue(q.Id, out var list)) sources[q.Id] = list = Questions.Sources(q);
+        return list;
+    }
+
+    private static int LessonIndex(Course? c, string lessonPath) =>
+        c is null ? 0 : c.AllLessons.Select((l, i) => (l, i)).FirstOrDefault(x => x.l.RelativePath == lessonPath).i;
 
     private async Task Delete(Note n)
     {
         await UserData.DeleteNoteAsync(UserId, n.Id);
         notes.Remove(n);
+    }
+
+    private async Task DeleteQuestion(AskEntry q)
+    {
+        await Questions.DeleteAsync(UserId, q.Id);
+        questions.Remove(q);
+    }
+
+    private async Task ToggleShare(AskEntry q)
+    {
+        q.Shared = !q.Shared;
+        await Questions.SetSharedAsync(UserId, q.Id, q.Shared);
     }
 }

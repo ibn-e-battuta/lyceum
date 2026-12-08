@@ -9,10 +9,9 @@
 <TopNav />
 
 <main class="home narrow">
-    <div class="page-head">
-        <h1 class="page-title">Learning paths</h1>
-    </div>
-    <p class="muted">Put courses in the order you want to take them, e.g. <em>Getting Started Rust → Deep Dive Rust</em>.</p>
+    <PageHeader Title="Learning paths">
+        <Description>Put courses in the order you want to take them, e.g. <em>Getting Started Rust → Deep Dive Rust</em>.</Description>
+    </PageHeader>
 
     <form class="row new-path" @onsubmit="Create">
         <input placeholder="New path name, e.g. “Rust track”" @bind="newName" @bind:event="oninput" />

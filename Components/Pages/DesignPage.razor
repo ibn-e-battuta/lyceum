@@ -1,0 +1,188 @@
+@page "/admin/design"
+@attribute [Authorize(Policy = "Admin")]
+@using System.Text.RegularExpressions
+@inject IWebHostEnvironment Env
+
+<PageTitle>Design system · Lyceum</PageTitle>
+
+<TopNav />
+
+<main class="home narrow">
+    <PageHeader Title="Design system">
+        <Description>
+            Every colour, size and building block Lyceum uses, read live from <code>wwwroot/tokens.css</code> and <code>wwwroot/icons.svg</code>.
+            Use these names in <code>app.css</code>; the build stops on raw colours, off-scale spacing, text sizes and corners.
+            Switch the theme with the button at the top to check both.
+        </Description>
+    </PageHeader>
+
+    <nav class="settings-nav">
+        <a href="admin/design#colours">Colours</a>
+        <a href="admin/design#type">Type</a>
+        <a href="admin/design#spacing">Spacing</a>
+        <a href="admin/design#shape">Corners and shadows</a>
+        <a href="admin/design#icons">Icons</a>
+        <a href="admin/design#controls">Controls</a>
+        <a href="admin/design#blocks">Building blocks</a>
+    </nav>
+
+    <div class="ds">
+        <section class="panel" id="colours">
+            <h2>Colours</h2>
+            @foreach (var group in Tokens.Where(t => t.Group.StartsWith("colour")).GroupBy(t => t.Group))
+            {
+                <h3>@Capitalize(group.Key.Replace("colour: ", ""))</h3>
+                <div class="ds-swatches">
+                    @foreach (var t in group)
+                    {
+                        <div class="ds-swatch">
+                            <span class="ds-chip" style="background: var(@t.Name)"></span>
+                            <code>@t.Name</code>
+                        </div>
+                    }
+                </div>
+            }
+        </section>
+
+        <section class="panel" id="type">
+            <h2>Type</h2>
+            <p class="muted tiny">Inter. Weights: 400 text, 500 labels, 600 headings and emphasis, 700 brand and numbers.</p>
+            <div class="ds-rows">
+                @foreach (var t in Tokens.Where(t => t.Name.StartsWith("--fs-")))
+                {
+                    <div class="ds-row">
+                        <code>@t.Name</code>
+                        <span class="muted tiny">@t.Value</span>
+                        <span style="font-size: var(@t.Name)">Learn something new today</span>
+                    </div>
+                }
+            </div>
+        </section>
+
+        <section class="panel" id="spacing">
+            <h2>Spacing</h2>
+            <p class="muted tiny">A 4px grid. The number in the name is the multiple of 4: <code>--sp-3</code> is 12px. 1px and 2px are allowed for hairlines.</p>
+            <div class="ds-rows">
+                @foreach (var t in Tokens.Where(t => t.Name.StartsWith("--sp-")))
+                {
+                    <div class="ds-row">
+                        <code>@t.Name</code>
+                        <span class="muted tiny">@t.Value</span>
+                        <span class="ds-space" style="width: var(@t.Name)"></span>
+                    </div>
+                }
+            </div>
+        </section>
+
+        <section class="panel" id="shape">
+            <h2>Corners and shadows</h2>
+            <div class="ds-swatches">
+                @foreach (var t in Tokens.Where(t => t.Name.StartsWith("--radius-")))
+                {
+                    <div class="ds-swatch">
+                        <span class="ds-box" style="border-radius: var(@t.Name)"></span>
+                        <code>@t.Name</code>
+                    </div>
+                }
+                @foreach (var t in Tokens.Where(t => t.Name.StartsWith("--shadow-") && t.Name != "--shadow-color"))
+                {
+                    <div class="ds-swatch">
+                        <span class="ds-box" style="box-shadow: var(@t.Name)"></span>
+                        <code>@t.Name</code>
+                    </div>
+                }
+            </div>
+        </section>
+
+        <section class="panel" id="icons">
+            <h2>Icons</h2>
+            <p class="muted tiny">Lucide, through <code>&lt;Icon Name="…" /&gt;</code>. Inline icons follow the text size; set sizes with <code>--icon-xs</code> to <code>--icon-xl</code>. Add new ones to <code>icons.svg</code> from lucide.dev — no emoji in the interface.</p>
+            <div class="ds-icons">
+                @foreach (var name in IconNames)
+                {
+                    <div class="ds-icon"><Icon Name="@name" /><span class="tiny muted">@name</span></div>
+                }
+            </div>
+        </section>
+
+        <section class="panel" id="controls">
+            <h2>Controls</h2>
+            <h3>Buttons</h3>
+            <div class="row">
+                <button class="btn primary"><Icon Name="play" /> Primary</button>
+                <button class="btn">Default</button>
+                <button class="btn ghost">Ghost</button>
+                <button class="btn danger"><Icon Name="trash-2" /> Danger</button>
+                <button class="btn done"><Icon Name="check" /> Done</button>
+                <button class="btn" disabled>Disabled</button>
+            </div>
+            <div class="row">
+                <button class="btn primary small">Small</button>
+                <button class="btn ghost small"><Icon Name="refresh-cw" /> Small ghost</button>
+                <button class="btn primary big">Big</button>
+                <button class="icon-btn" title="Icon button"><Icon Name="bookmark" /></button>
+                <button class="icon-btn on" title="Icon button, on"><Icon Name="star" /></button>
+                <button class="link">Link button</button>
+            </div>
+            <p class="muted tiny">One primary button per area. Ghost for secondary actions in toolbars; small only inside rows and tables.</p>
+            <h3>Fields</h3>
+            <div class="row form-row">
+                <label class="field"><span>Text</span><input placeholder="Placeholder" /></label>
+                <label class="field"><span>Choice</span><select><option>One</option><option>Two</option></select></label>
+                <label class="field"><span>Number</span><input type="number" value="3" /></label>
+            </div>
+            <label class="field"><span>Long text</span><textarea placeholder="A note…"></textarea></label>
+            <label class="toggle"><input type="checkbox" checked /> A setting that is on</label>
+            <h3>Chips, badges and progress</h3>
+            <div class="chips">
+                <button class="chip active">Active <span class="muted tiny">12</span></button>
+                <button class="chip">Chip <span class="muted tiny">3</span></button>
+                <span class="stamp">12:34</span>
+                <kbd>B</kbd>
+                <span class="good">Good</span>
+                <span class="error">Error</span>
+            </div>
+            <div class="bar"><span style="width: 62%"></span></div>
+        </section>
+
+        <section class="panel" id="blocks">
+            <h2>Building blocks</h2>
+            <p class="muted tiny">
+                Components in <code>Components/</code>: <code>&lt;PageHeader Title Subtitle Description&gt;</code> (top of every page, actions as content),
+                <code>&lt;EmptyState Title IconName Compact&gt;</code>, <code>&lt;Icon&gt;</code> and <code>&lt;CourseCard&gt;</code>.
+                Surfaces are CSS classes: <code>.panel</code> for a card of settings or content, <code>.summary</code> for big numbers,
+                <code>.field</code> for a label over its control, <code>.row</code> for a line of controls.
+            </p>
+            <div class="summary">
+                <div><strong>3</strong><span>courses</span></div>
+                <div><strong>82</strong><span>lessons</span></div>
+            </div>
+            <EmptyState Title="Nothing here yet" IconName="notebook-pen" Compact="true">
+                <p class="muted">What a list shows before there is anything in it.</p>
+            </EmptyState>
+        </section>
+    </div>
+</main>
+
+@code {
+    private sealed record Token(string Group, string Name, string Value);
+
+    private List<Token> Tokens = [];
+    private List<string> IconNames = [];
+
+    protected override void OnInitialized()
+    {
+        var root = Env.WebRootPath;
+        var group = "";
+        foreach (var line in File.ReadLines(Path.Combine(root, "tokens.css")))
+        {
+            if (Regex.Match(line, @"/\*\s*-{2,}\s*(.+?)\s*-{2,}\s*\*/") is { Success: true } g)
+                group = Regex.Replace(g.Groups[1].Value, @"\s*\(.*\)$", "");
+            if (Regex.Match(line, @"^\s*(--[\w-]+):\s*([^;]+);") is { Success: true } m) Tokens.Add(new(group, m.Groups[1].Value, m.Groups[2].Value.Trim()));
+        }
+        IconNames = Regex.Matches(File.ReadAllText(Path.Combine(root, "icons.svg")), "<symbol id=\"([^\"]+)\"")
+            .Select(m => m.Groups[1].Value).Order().ToList();
+    }
+
+    private static string Capitalize(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..];
+}

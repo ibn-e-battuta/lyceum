@@ -12,7 +12,7 @@
 else if (course is null)
 {
     <TopNav />
-    <div class="empty"><h1>@L["Course not found"]</h1><a href="courses">@L["Back to my courses"]</a></div>
+    <EmptyState Title="@L["Course not found"]"><a href="courses">@L["Back to my courses"]</a></EmptyState>
 }
 else
 {
@@ -120,7 +120,7 @@ else
                                         {
                                             <span class="cur-bar"><span style="width:@(p.PositionSeconds / p.DurationSeconds * 100)%"></span></span>
                                         }
-                                        <span class="muted tiny">@(l.Kind == LessonKind.Video ? Format.Clock(l.DurationSeconds) : L["Reading"])</span>
+                                        <span class="muted tiny">@(l.Kind == LessonKind.Video ? Format.Clock(l.DurationSeconds) : l.DurationSeconds is > 0 ? L["Reading · {0}", Format.Long(l.DurationSeconds.Value)] : L["Reading"])</span>
                                     </a>
                                 </li>
                             }

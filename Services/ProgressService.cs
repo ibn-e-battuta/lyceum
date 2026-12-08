@@ -93,7 +93,11 @@ public sealed class ProgressService(IDbContextFactory<ProgressDb> dbFactory, ISe
 
     private async Task AfterChangeAsync(ProgressDb db, int userId, Course course, Lesson lesson, bool started, bool lessonCompleted)
     {
-        if (started) await Activity.RecordAsync(userId, ActivityType.CourseStarted, course);
+        if (started)
+        {
+            await Activity.RecordAsync(userId, ActivityType.CourseStarted, course);
+            await services.GetRequiredService<StudyPrep>().CourseStartedAsync(course);
+        }
         if (!lessonCompleted) return;
         await Activity.RecordAsync(userId, ActivityType.LessonCompleted, course, lesson);
         var done = await db.Progress.CountAsync(p => p.UserId == userId && p.CoursePath == course.FolderName && p.Completed);

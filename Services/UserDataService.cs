@@ -23,14 +23,14 @@ public sealed class UserDataService(IDbContextFactory<ProgressDb> dbFactory, Cou
         return await db.Notes.AsNoTracking().Where(n => n.UserId == userId).OrderByDescending(n => n.UpdatedAt).ToListAsync();
     }
 
-    public async Task<Note> AddNoteAsync(int userId, Course course, Lesson lesson, NoteKind kind, double seconds, string text)
+    public async Task<Note> AddNoteAsync(int userId, Course course, Lesson lesson, NoteKind kind, double seconds, string text, string? quote = null)
     {
         await using var db = await dbFactory.CreateDbContextAsync();
         var now = DateTime.UtcNow;
         var note = new Note
         {
             UserId = userId, Kind = kind, CoursePath = course.FolderName, LessonPath = lesson.RelativePath,
-            Seconds = Math.Max(0, seconds), Text = text.Trim(), CreatedAt = now, UpdatedAt = now,
+            Seconds = Math.Max(0, seconds), Text = text.Trim(), Quote = string.IsNullOrWhiteSpace(quote) ? null : quote.Trim(), CreatedAt = now, UpdatedAt = now,
         };
         db.Notes.Add(note);
         await db.SaveChangesAsync();
@@ -57,11 +57,15 @@ public sealed class UserDataService(IDbContextFactory<ProgressDb> dbFactory, Cou
     public async Task<string> NotesMarkdownAsync(int userId, Course? onlyCourse = null)
     {
         var notes = await AllNotesAsync(userId);
+        List<AskEntry> questions;
+        await using (var db = await dbFactory.CreateDbContextAsync())
+            questions = await db.Questions.AsNoTracking().Where(q => q.UserId == userId).OrderBy(q => q.CreatedAt).ToListAsync();
         var sb = new StringBuilder();
         foreach (var course in library.Courses.Where(c => onlyCourse is null || c.Id == onlyCourse.Id))
         {
             var courseNotes = notes.Where(n => n.CoursePath == course.FolderName).ToList();
-            if (courseNotes.Count == 0) continue;
+            var courseQuestions = questions.Where(q => q.CoursePath == course.FolderName).ToList();
+            if (courseNotes.Count == 0 && courseQuestions.Count == 0) continue;
             sb.AppendLine($"# {course.Title}").AppendLine();
             foreach (var lesson in course.AllLessons)
             {
@@ -78,9 +82,20 @@ public sealed class UserDataService(IDbContextFactory<ProgressDb> dbFactory, Cou
                     var stamp = lesson.Kind == LessonKind.Video ? $"[{Components.Format.Clock(Math.Max(n.Seconds, 0.5))}] " : "";
                     var icon = n.Kind == NoteKind.Bookmark ? "🔖 " : "";
                     var text = string.IsNullOrWhiteSpace(n.Text) ? "(bookmark)" : n.Text.Replace("\n", "\n  ");
+                    if (n.Quote is not null) text = $"“{n.Quote.Replace("\n", " ")}” — {text}";
                     sb.AppendLine($"- {icon}{stamp}{text}");
                 }
                 sb.AppendLine();
+            }
+            if (courseQuestions.Count > 0)
+            {
+                sb.AppendLine("## Questions to the AI").AppendLine();
+                foreach (var q in courseQuestions)
+                {
+                    sb.AppendLine($"**Q:** {q.Question}").AppendLine();
+                    if (q.Quote is not null) sb.AppendLine($"> {q.Quote.Replace("\n", "\n> ")}").AppendLine();
+                    sb.AppendLine(q.Answer.Trim()).AppendLine();
+                }
             }
         }
         return sb.Length == 0 ? "No notes yet.\n" : sb.ToString();

@@ -11,21 +11,20 @@
 <main class="certificate-page">
     @if (course is null)
     {
-        <div class="empty"><h1>@L["Course not found"]</h1><a href="./">@L["Back to my courses"]</a></div>
+        <EmptyState Title="@L["Course not found"]"><a href="./">@L["Back to my courses"]</a></EmptyState>
     }
     else if (!complete)
     {
-        <div class="empty">
-            <h1>@L["Not finished yet"]</h1>
+        <EmptyState Title="@L["Not finished yet"]" IconName="graduation-cap">
             <p class="muted">@L["Complete all {0} lessons of {1} to get your certificate. You've done {2}.", stats.Total, course.Title, stats.Completed]</p>
             <a class="accent" href="@($"course/{course.Id}")">@L["Continue the course"] <Icon Name="arrow-right" Class="trailing" /></a>
-        </div>
+        </EmptyState>
     }
     else
     {
         <div>
             <article class="certificate">
-                <div class="cert-brand"><span class="logo" aria-hidden="true" style="vertical-align:middle"></span> Lyceum</div>
+                <div class="cert-brand"><span class="logo" aria-hidden="true"></span> Lyceum</div>
                 <h1 class="cert-title">@L["Certificate of Completion"]</h1>
                 <div class="cert-sub">@L["This certifies that"]</div>
                 <div class="cert-name">@name</div>
@@ -35,7 +34,7 @@
                 <div class="cert-meta">
                     <div>@L["Completed"]<strong>@completedAt.ToLocalTime().ToString("d MMMM yyyy")</strong></div>
                     <div>@L["Lessons"]<strong>@course.LessonCount</strong></div>
-                    @if (course.TotalSeconds > 0) { <div>@L["Video"]<strong>@Format.Long(course.TotalSeconds)</strong></div> }
+                    @if (course.TotalSeconds > 0) { <div>@L["Length"]<strong>@Format.Long(course.TotalSeconds)</strong></div> }
                     <div>@L["Certificate ID"]<strong>@certificateId</strong></div>
                 </div>
                 <div class="cert-seal"><Icon Name="graduation-cap" /></div>

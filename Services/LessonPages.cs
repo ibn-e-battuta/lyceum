@@ -67,9 +67,11 @@ public static partial class LessonPages
     private static partial System.Text.RegularExpressions.Regex LeadingComment();
 
     private const string Css = """
-        :root { --bg:#0e1a1d; --text:#e4eff1; --muted:#8fa9b0; --line:#24393f; --panel:#142428; --code:#1a2e33; --accent:#4fc3c0; color-scheme:dark; }
-        @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { --bg:#f3f8f9; --text:#13242b; --muted:#557079; --line:#d6e4e8; --panel:#e9f2f4; --code:#e3eef0; --accent:#0b7a7d; color-scheme:light; } }
-        :root[data-theme="light"] { --bg:#f3f8f9; --text:#13242b; --muted:#557079; --line:#d6e4e8; --panel:#e9f2f4; --code:#e3eef0; --accent:#0b7a7d; color-scheme:light; }
+        /* The same colours as wwwroot/tokens.css (light, dark); the theme button sets data-theme. */
+        :root { color-scheme:light dark; --bg:light-dark(#f3f8f9,#0e1a1d); --text:light-dark(#13242b,#e4eff1); --muted:light-dark(#557079,#8fa9b0);
+          --line:light-dark(#d6e4e8,#24393f); --panel:light-dark(#e9f2f4,#142428); --code:light-dark(#e3eef0,#1a2e33); --accent:light-dark(#0b7a7d,#4fc3c0); }
+        :root[data-theme="light"] { color-scheme:light; }
+        :root[data-theme="dark"] { color-scheme:dark; }
         html, body { margin:0; background:var(--bg); color:var(--text); }
         body { font:16px/1.7 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
         .md { max-width:780px; margin:0 auto; padding:32px 24px 64px; }
@@ -77,12 +79,12 @@ public static partial class LessonPages
         .md h1 { font-size:2em; margin-top:0; } .md h2 { font-size:1.5em; padding-bottom:.3em; border-bottom:1px solid var(--line); }
         .md a { color:var(--accent); }
         .md img { max-width:100%; height:auto; border-radius:8px; }
-        .md code { font:.88em ui-monospace, SFMono-Regular, Menlo, monospace; background:var(--code); padding:.15em .4em; border-radius:5px; }
-        .md pre { background:#0d1117; border-radius:10px; padding:14px 16px; overflow:auto; }
+        .md code { font:.88em ui-monospace, SFMono-Regular, Menlo, monospace; background:var(--code); padding:.15em .4em; border-radius:6px; }
+        .md pre { background:#0d1117; border-radius:12px; padding:16px; overflow:auto; }
         .md pre code { background:none; padding:0; color:#e6edf3; font-size:.85em; line-height:1.55; }
         .md blockquote { margin:1em 0; padding:.2em 1em; border-left:4px solid var(--accent); color:var(--muted); background:var(--panel); border-radius:0 8px 8px 0; }
         .md table { border-collapse:collapse; display:block; overflow:auto; }
-        .md th, .md td { border:1px solid var(--line); padding:6px 12px; }
+        .md th, .md td { border:1px solid var(--line); padding:8px 12px; }
         .md hr { border:0; border-top:1px solid var(--line); margin:2em 0; }
         """;
 }

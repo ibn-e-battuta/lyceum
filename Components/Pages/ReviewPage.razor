@@ -9,8 +9,7 @@
 <TopNav />
 
 <main class="home narrow">
-    <div class="page-head">
-        <h1 class="page-title">@L["Review"]</h1>
+    <PageHeader Title="@L["Review"]">
         <select @bind="courseFilter" @bind:after="Load">
             <option value="">@L["All courses"]</option>
             @foreach (var c in Library.CoursesFor(Access).Where(c => deck.Any(d => d.CoursePath == c.FolderName)))
@@ -18,7 +17,7 @@
                 <option value="@c.FolderName">@c.Title</option>
             }
         </select>
-    </div>
+    </PageHeader>
     <div class="summary">
         <div><strong>@counts.Due</strong><span>@L["due now"]</span></div>
         <div><strong>@counts.ReviewedToday</strong><span>@L["reviewed today"]</span></div>

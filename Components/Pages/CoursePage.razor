@@ -11,6 +11,8 @@
 @inject AiService Ai
 @inject WatchTimeService WatchTime
 @inject CommentService Comments
+@inject QuestionService Questions
+@inject StudyPrep Prep
 @inject ReviewService Reviews
 @inject GuestService Guests
 @inject CastTokenService CastTokens
@@ -20,7 +22,7 @@
 
 @if (course is null || lesson is null)
 {
-    <div class="empty"><h1>@L["Course not found"]</h1><a href="courses">@L["Back to my courses"]</a></div>
+    <EmptyState Title="@L["Course not found"]"><a href="courses">@L["Back to my courses"]</a></EmptyState>
 }
 else
 {
@@ -50,7 +52,7 @@ else
                     @if (timeUp)
                     {
                         <div class="preparing">
-                            <div class="big-emoji"><Icon Name="hourglass" Class="big" /></div>
+                            <Icon Name="hourglass" Class="big" />
                             <strong>@L["That's all for today"]</strong>
                             <div class="muted tiny">@L["You've used today's {0} minutes. See you tomorrow!", Me?.DailyLimitMinutes ?? 0]</div>
                         </div>
@@ -305,7 +307,7 @@ else
                                 <a href="@($"course/{course.Id}/{l.Id}")">
                                     <span class="l-title">@(lessons.IndexOf(l) + 1). @l.Title</span>
                                     <span class="l-meta muted tiny">
-                                        <span><Icon Name="@(l.Kind == LessonKind.Video ? "play" : "file-text")" /> @(l.Kind == LessonKind.Video ? Format.Clock(l.DurationSeconds) : L["Reading"])</span>
+                                        <span><Icon Name="@(l.Kind == LessonKind.Video ? "play" : "file-text")" /> @(l.Kind == LessonKind.Video ? Format.Clock(l.DurationSeconds) : l.DurationSeconds is > 0 ? L["Reading · {0}", Format.Long(l.DurationSeconds.Value)] : L["Reading"])</span>
                                         @if (marks > 0) { <span title="@L["Notes and bookmarks"]">· <Icon Name="pencil" /> @marks</span> }
                                         @if (l.Attachments.Count > 0) { <span title="@L["Attachments"]">· <Icon Name="paperclip" /> @l.Attachments.Count</span> }
                                     </span>
@@ -443,6 +445,7 @@ else
     protected override void OnInitialized()
     {
         Library.Changed += OnLibraryChanged;
+        Prep.Changed += OnPrepChanged;
         Transcripts.Changed += OnServiceChanged;
         Transcoder.Changed += OnTranscoderChanged;
         Transcoder.Changed += OnAudioMaybeReady;
@@ -554,7 +557,7 @@ else
             await offline.InvokeVoidAsync("flushProgress");
             await module.InvokeVoidAsync("listenLessonLinks", selfRef);
             reader = await JS.InvokeAsync<IJSObjectReference>("import", "./reader.js");
-            await reader.InvokeVoidAsync("init", selfRef, aiEnabled, new { ask = L["Ask AI"], highlight = L["Highlight"] });
+            await reader.InvokeVoidAsync("init", selfRef, aiEnabled, new { ask = L["Ask AI"], highlight = L["Highlight"], note = L["Note"], unmark = L["Remove highlight"] });
             canSpeak = await reader.InvokeAsync<bool>("canSpeak");
             readRate = await module.InvokeAsync<double>("getPref", "lyceum.readRate", 1.0);
             try
@@ -683,7 +686,7 @@ else
                 <div class="facts">
                     <div><strong>@course.LessonCount</strong><span>@L["lessons"]</span></div>
                     <div><strong>@course.Sections.Count</strong><span>@L["sections"]</span></div>
-                    <div><strong>@(course.TotalSeconds > 0 ? Format.Long(course.TotalSeconds) : "—")</strong><span>@L["of video"]</span></div>
+                    <div><strong>@(course.TotalSeconds > 0 ? Format.Long(course.TotalSeconds) : "—")</strong><span>@L["to watch and read"]</span></div>
                     <div><strong>@stats.Percent%</strong><span>@L["complete"]</span></div>
                 </div>
                 @if (stats.Total > 0 && stats.Completed == stats.Total)
@@ -804,6 +807,8 @@ else
 
     private string newNoteText = "";
     private double? newNoteAt;
+    private string? newNoteQuote;
+    private ElementReference noteRef;
     private bool notesAllLessons;
     private int? editingNote;
     private string editingText = "";
@@ -886,7 +891,14 @@ else
                 {
                     <div class="note-editor">
                         @if (lesson!.Kind == LessonKind.Video) { <span class="stamp">@Format.Clock(Math.Max(newNoteAt.Value, 0.5))</span> }
-                        <textarea rows="4" placeholder="@L["Write your note…"]" @bind="newNoteText" @bind:event="oninput" autofocus></textarea>
+                        @if (newNoteQuote is not null)
+                        {
+                            <div class="ask-quote">
+                                <blockquote>@Clip(newNoteQuote, 400)</blockquote>
+                                <button class="btn ghost small" title="@L["Remove the quote"]" @onclick="() => newNoteQuote = null"><Icon Name="x" /></button>
+                            </div>
+                        }
+                        <textarea @ref="noteRef" rows="4" placeholder="@(newNoteQuote is null ? L["Write your note…"] : L["Write your note about this passage…"])" @bind="newNoteText" @bind:event="oninput" autofocus></textarea>
                         <div class="row">
                             <button class="btn primary small" disabled="@string.IsNullOrWhiteSpace(newNoteText)" @onclick="SaveNote">@L["Save note"]</button>
                             <button class="btn ghost small" @onclick="CancelNote">@L["Cancel"]</button>
@@ -926,6 +938,7 @@ else
                         }
                         else
                         {
+                            @if (n.Quote is not null) { <blockquote class="qa-quote note-quote">@Clip(n.Quote, 300)</blockquote> }
                             <div class="note-text">@(string.IsNullOrWhiteSpace(n.Text) ? (kind == NoteKind.Bookmark ? L["Bookmark"] : "") : n.Text)</div>
                         }
                     </div>
@@ -951,6 +964,7 @@ else
                         <button class="stamp" @onclick="() => JumpToShared(n)">@(nl?.Kind == LessonKind.Video ? Format.Clock(Math.Max(n.Seconds, 0.5)) : null)@if (nl?.Kind != LessonKind.Video) { <Icon Name="file-text" /> }</button>
                         <div class="note-body">
                             <div class="muted tiny">@n.Author@(notesAllLessons ? " · " + nl?.Title : "")</div>
+                            @if (n.Quote is not null) { <blockquote class="qa-quote note-quote">@Clip(n.Quote, 300)</blockquote> }
                             <div class="note-text">@(string.IsNullOrWhiteSpace(n.Text) ? L["Bookmark"] : n.Text)</div>
                         </div>
                     </div>
@@ -1177,8 +1191,119 @@ else
     private string question = "";
     private string? answer;
     private List<AiSource> sources = [];
-    private readonly List<ChatTurn> chatHistory = [];
     private CancellationTokenSource? askCts;
+    // The question being answered right now, and how far along it is: search → read → write.
+    private string? pendingQuestion, pendingQuote, askStage;
+    // This person's saved questions in this course, the conversation on screen, and what the household shared.
+    private List<AskEntry> myQuestions = [];
+    private string? questionsFor;
+    private string conversation = Guid.NewGuid().ToString("N");
+    private List<SharedQuestion> sharedQuestions = [];
+    private readonly Dictionary<int, List<AiSource>> savedSources = [];
+
+    private List<AskEntry> ConvThread => myQuestions.Where(q => q.Conversation == conversation).ToList();
+
+    private static string Clip(string text, int max) => text.Length > max ? text[..max] + "…" : text;
+
+    private string StepClass(string step)
+    {
+        var order = new[] { "search", "read", "write" };
+        var at = Array.IndexOf(order, askStage ?? "search");
+        var i = Array.IndexOf(order, step);
+        return i < at ? "step done" : i == at ? "step now" : "step";
+    }
+
+    private List<AiSource> SourcesOf(AskEntry e)
+    {
+        if (!savedSources.TryGetValue(e.Id, out var list)) savedSources[e.Id] = list = Questions.Sources(e);
+        return list;
+    }
+
+    private RenderFragment QaItem(AskEntry e, bool mine, string? author, bool collapsed = false) => __builder =>
+    {
+        var srcs = SourcesOf(e);
+        <div class="qa @(collapsed ? "compact" : "")">
+            <div class="qa-q">
+                <Icon Name="user" />
+                <span>@if (author is not null) { <strong>@author: </strong> }@e.Question</span>
+                <span class="qa-actions">
+                    @if (mine && !IsGuest)
+                    {
+                        <button class="icon-btn @(e.Shared ? "on" : "")" title="@(e.Shared ? L["Shared with the household — click to make private"] : L["Private — click to share with the household"])" @onclick="() => ToggleShareQuestion(e)"><Icon Name="@(e.Shared ? "users" : "lock")" /></button>
+                    }
+                    @if (mine)
+                    {
+                        <button class="icon-btn" title="@L["Delete"]" @onclick="() => DeleteQuestion(e)"><Icon Name="trash-2" /></button>
+                    }
+                </span>
+            </div>
+            @if (e.Quote is not null) { <blockquote class="qa-quote">@Clip(e.Quote, 300)</blockquote> }
+            @if (collapsed)
+            {
+                <details class="qa-a"><summary class="muted tiny">@L["Show answer"]</summary><div class="answer md">@Md.Render(e.Answer, n => srcs.FirstOrDefault(s => s.Number == n)?.Href)</div></details>
+            }
+            else
+            {
+                <div class="answer md">@Md.Render(e.Answer, n => srcs.FirstOrDefault(s => s.Number == n)?.Href)</div>
+            }
+            @if (!collapsed && srcs.Count > 0)
+            {
+                <details class="sources">
+                    <summary class="muted tiny">@L["{0} sources", srcs.Count]</summary>
+                    @foreach (var s in srcs)
+                    {
+                        <a class="source" href="@s.Href">
+                            <span class="stamp">[@s.Number] @(s.IsReading ? L["Reading"] : Format.Clock(Math.Max(s.Start, 0.5)))</span> @s.Lesson.Title
+                        </a>
+                    }
+                </details>
+            }
+        </div>
+    };
+
+    private async Task LoadQuestionsAsync()
+    {
+        if (course is null || questionsFor == course.FolderName) return;
+        questionsFor = course.FolderName;
+        myQuestions = await Questions.ForCourseAsync(UserId, course);
+        sharedQuestions = IsGuest ? [] : await Questions.SharedForCourseAsync(course, UserId);
+        savedSources.Clear();
+        // Carry on where you left off: the most recent conversation in this course.
+        conversation = myQuestions.LastOrDefault()?.Conversation ?? Guid.NewGuid().ToString("N");
+    }
+
+    private void NewConversation() => conversation = Guid.NewGuid().ToString("N");
+    private void ContinueConversation(string id) => conversation = id;
+
+    private async Task ToggleShareQuestion(AskEntry e)
+    {
+        e.Shared = !e.Shared;
+        await Questions.SetSharedAsync(UserId, e.Id, e.Shared);
+    }
+
+    private async Task DeleteQuestion(AskEntry e)
+    {
+        await Questions.DeleteAsync(UserId, e.Id);
+        myQuestions.Remove(e);
+    }
+
+    private void StopAsk() => askCts?.Cancel();
+
+    private void PrepareCourse()
+    {
+        if (course is not null && IsAdmin) Prep.Enqueue(course);
+    }
+
+    private void OnPrepChanged(string coursePath)
+    {
+        if (coursePath != course?.FolderName) return;
+        _ = InvokeAsync(async () =>
+        {
+            // Newly written tools of the open lesson show up without a reload.
+            if (tab == "Study" && studyBusy is null) await LoadStudyAsync();
+            StateHasChanged();
+        });
+    }
     /// <summary>Text the learner selected in a lesson to ask about.</summary>
     private string? quote;
     private ElementReference questionRef;
@@ -1248,6 +1373,7 @@ else
     private async Task LoadStudyAsync()
     {
         if (lesson is null || !aiEnabled) return;
+        await LoadQuestionsAsync();
         summary ??= await Ai.CachedSummaryAsync(lesson);
         quiz ??= await Ai.CachedQuizAsync(lesson);
         cards ??= await Ai.CachedFlashcardsAsync(lesson);
@@ -1271,36 +1397,80 @@ else
             @if (studyError is not null) { <p class="error">@studyError</p> }
 
             <section class="panel ask">
-                <h3><Icon Name="message-square" /> @L["Ask this course"]</h3>
-                <p class="muted tiny">@L["Answers come from every lesson in this course (video transcripts and reading pages), with links to the parts they're based on. Select text in a lesson to ask about it."]</p>
-                @if (answer is not null)
-                {
-                    <div class="answer md">@Md.Render(answer, n => sources.FirstOrDefault(s => s.Number == n)?.Href)</div>
-                    <p class="muted tiny ai-note"><Icon Name="circle-alert" /> @L["AI can make mistakes. Check important answers against the lesson."]</p>
-                    @if (sources.Count > 0)
+                <div class="study-head">
+                    <h3><Icon Name="message-square" /> @L["Ask this course"]</h3>
+                    @if (ConvThread.Count > 0 && studyBusy != "ask")
                     {
-                        <details class="sources">
-                            <summary class="muted tiny">@L["{0} sources", sources.Count]</summary>
-                            @foreach (var s in sources)
-                            {
-                                <a class="source" href="@s.Href">
-                                    <span class="stamp">[@s.Number] @(s.IsReading ? L["Reading"] : Format.Clock(Math.Max(s.Start, 0.5)))</span> @s.Lesson.Title
-                                </a>
-                            }
-                        </details>
+                        <button class="btn ghost small" title="@L["Start over: the next question won't follow on from these"]" @onclick="NewConversation"><Icon Name="plus" /> @L["New conversation"]</button>
                     }
+                </div>
+                <p class="muted tiny">@L["Answers come from every lesson in this course (video transcripts and reading pages), with links to the parts they're based on. Select text in a lesson to ask about it."]</p>
+
+                @foreach (var e in ConvThread)
+                {
+                    @QaItem(e, mine: true, author: null)
                 }
+                @if (pendingQuestion is not null)
+                {
+                    <div class="qa">
+                        <div class="qa-q"><Icon Name="user" /> <span>@pendingQuestion</span></div>
+                        @if (pendingQuote is not null) { <blockquote class="qa-quote">@Clip(pendingQuote, 300)</blockquote> }
+                        @if (string.IsNullOrEmpty(answer))
+                        {
+                            <div class="ask-steps" role="status">
+                                <span class="@StepClass("search")">@if (askStage == "search") { <span class="dots"><i></i><i></i><i></i></span> } else { <Icon Name="check" /> } @L["Searching the course"]</span>
+                                <span class="@StepClass("read")">@if (askStage == "read") { <span class="dots"><i></i><i></i><i></i></span> } @(sources.Count > 0 ? L["Reading {0} passages", sources.Count] : L["Reading"])</span>
+                                <span class="@StepClass("write")">@L["Writing the answer"]</span>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="answer md">@Md.Render(answer, n => sources.FirstOrDefault(s => s.Number == n)?.Href)<span class="caret"></span></div>
+                        }
+                        <button class="btn ghost small" @onclick="StopAsk"><Icon Name="square" /> @L["Stop"]</button>
+                    </div>
+                }
+                @if (ConvThread.Count > 0 || pendingQuestion is not null)
+                {
+                    <p class="muted tiny ai-note"><Icon Name="circle-alert" /> @L["AI can make mistakes. Check important answers against the lesson."]</p>
+                }
+
                 @if (quote is not null)
                 {
                     <div class="ask-quote">
-                        <blockquote>@(quote.Length > 400 ? quote[..400] + "…" : quote)</blockquote>
+                        <blockquote>@Clip(quote, 400)</blockquote>
                         <button class="btn ghost small" title="@L["Don't ask about this passage"]" @onclick="() => quote = null"><Icon Name="x" /></button>
                     </div>
                 }
                 <form class="row ask-form" @onsubmit="Ask" @onsubmit:preventDefault>
-                    <input @ref="questionRef" placeholder="@(quote is null ? L["Ask a question about this course…"] : L["What would you like to know about this passage?"])" @bind="question" @bind:event="oninput" />
-                    <button class="btn primary small" type="submit" disabled="@(string.IsNullOrWhiteSpace(question) || studyBusy == "ask")">@(studyBusy == "ask" ? L["Thinking…"] : L["Ask"])</button>
+                    <input @ref="questionRef" placeholder="@(quote is not null ? L["What would you like to know about this passage?"] : ConvThread.Count > 0 ? L["Ask a follow-up question…"] : L["Ask a question about this course…"])" @bind="question" @bind:event="oninput" />
+                    <button class="btn primary small" type="submit" disabled="@(string.IsNullOrWhiteSpace(question) || studyBusy == "ask")">@L["Ask"]</button>
                 </form>
+
+                @{ var earlier = myQuestions.Where(q => q.Conversation != conversation).ToList(); }
+                @if (earlier.Count > 0)
+                {
+                    <details class="qa-history">
+                        <summary>@L["Your earlier questions ({0})", earlier.Count]</summary>
+                        @foreach (var g in earlier.GroupBy(q => q.Conversation).OrderByDescending(g => g.Max(q => q.CreatedAt)))
+                        {
+                            <div class="qa-conv">
+                                <div class="qa-conv-head">
+                                    <span class="muted tiny">@Format.Ago(g.Min(q => q.CreatedAt))</span>
+                                    <button class="btn ghost small" @onclick="() => ContinueConversation(g.Key)">@L["Continue this conversation"]</button>
+                                </div>
+                                @foreach (var e in g.OrderBy(q => q.CreatedAt)) { @QaItem(e, mine: true, author: null, collapsed: true) }
+                            </div>
+                        }
+                    </details>
+                }
+                @if (sharedQuestions.Count > 0)
+                {
+                    <details class="qa-history">
+                        <summary><Icon Name="users" /> @L["Asked by your household ({0})", sharedQuestions.Count]</summary>
+                        @foreach (var sq in sharedQuestions) { @QaItem(sq.Entry, mine: false, author: sq.Author, collapsed: true) }
+                    </details>
+                }
             </section>
 
             @if (!hasText)
@@ -1312,6 +1482,17 @@ else
             else
             {
                 <p class="muted tiny ai-note"><Icon Name="circle-alert" /> @L["Summaries, quizzes and flashcards are written by AI and can contain mistakes."]</p>
+                @if (course is not null && Prep.StatusOf(course) is { } prep)
+                {
+                    <p class="muted tiny prep-status" role="status">
+                        @if (prep.Running) { <span class="dots"><i></i><i></i><i></i></span> @L["Preparing summaries, quizzes and flashcards for this course: {0} of {1} lessons", prep.Done, prep.Total] }
+                        else { @L["This course is waiting to have its study tools prepared."] }
+                    </p>
+                }
+                else if (IsAdmin && course is not null)
+                {
+                    <button class="btn ghost small" title="@L["Write the summary, quiz and flashcards of every lesson in the background, one at a time"]" @onclick="PrepareCourse"><Icon Name="sparkles" /> @L["Prepare the whole course"]</button>
+                }
                 <section class="panel">
                     <div class="study-head">
                         <h3><Icon Name="notebook-pen" /> @L["Summary"]</h3>
@@ -1415,24 +1596,40 @@ else
 
     private async Task Ask()
     {
-        if (course is null || string.IsNullOrWhiteSpace(question)) return;
+        if (course is null || string.IsNullOrWhiteSpace(question) || studyBusy == "ask") return;
         var q = question.Trim();
         var passage = quote;
+        var askedIn = lesson;
+        var conv = conversation;
+        // Follow-ups: the last few questions and answers of this conversation.
+        var history = ConvThread.TakeLast(3).SelectMany(e => new[]
+        {
+            new ChatTurn("user", e.Quote is null ? e.Question : $"About this passage: \"{e.Quote}\"\n\n{e.Question}"),
+            new ChatTurn("assistant", e.Answer),
+        }).ToList();
         question = "";
         quote = null;
         studyBusy = "ask";
         studyError = null;
+        pendingQuestion = q;
+        pendingQuote = passage;
+        askStage = "search";
+        answer = null;
+        sources = [];
         askCts?.Cancel();
         askCts = new CancellationTokenSource();
+        StateHasChanged();
         try
         {
             sources = await Ai.RetrieveAsync(course, passage is null ? q : $"{q} {passage}");
-            answer = "";
+            askStage = "read";
+            StateHasChanged();
             var sb = new System.Text.StringBuilder();
             var last = DateTime.UtcNow;
-            await foreach (var piece in Ai.AskAsync(course, q, sources, chatHistory, passage is null ? null : (passage, lesson), askCts.Token))
+            await foreach (var piece in Ai.AskAsync(course, q, sources, history, passage is null ? null : (passage, askedIn), askCts.Token))
             {
                 sb.Append(piece);
+                if (askStage != "write" && sb.ToString().Trim().Length > 0) { askStage = "write"; answer = sb.ToString(); StateHasChanged(); }
                 if ((DateTime.UtcNow - last).TotalMilliseconds > 120)
                 {
                     answer = sb.ToString();
@@ -1441,8 +1638,6 @@ else
                 }
             }
             answer = sb.ToString();
-            chatHistory.Add(new ChatTurn("user", passage is null ? q : $"About this passage: \"{passage}\"\n\n{q}"));
-            chatHistory.Add(new ChatTurn("assistant", answer));
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -1451,6 +1646,14 @@ else
         }
         finally
         {
+            // Kept, even when stopped part way: what was written so far is still useful.
+            if (!string.IsNullOrWhiteSpace(answer))
+            {
+                var e = await Questions.AddAsync(UserId, course, askedIn, conv, q, passage, answer.Trim(), sources);
+                savedSources[e.Id] = sources;
+                myQuestions.Add(e);
+            }
+            pendingQuestion = pendingQuote = askStage = answer = null;
             studyBusy = null;
         }
     }
@@ -1719,7 +1922,7 @@ else
     private async Task SaveNote()
     {
         if (course is null || lesson is null || string.IsNullOrWhiteSpace(newNoteText)) return;
-        notes.Add(await UserData.AddNoteAsync(UserId, course, lesson, NoteKind.Note, newNoteAt ?? 0, newNoteText));
+        notes.Add(await UserData.AddNoteAsync(UserId, course, lesson, NoteKind.Note, newNoteAt ?? 0, newNoteText, newNoteQuote));
         CancelNote();
     }
 
@@ -1848,7 +2051,30 @@ else
     {
         newNoteAt = null;
         newNoteText = "";
+        newNoteQuote = null;
     }
+
+    /// <summary>Text selected in the lesson (reader.js): start a note about it.</summary>
+    [JSInvokable]
+    public Task NoteAbout(string text, double at) => InvokeAsync(async () =>
+    {
+        if (lesson is null || string.IsNullOrWhiteSpace(text)) return;
+        newNoteQuote = Clip(text.Trim(), 2000);
+        // A video note keeps its moment; a reading note remembers where on the page it is.
+        newNoteAt = lesson.Kind == LessonKind.Video ? await CurrentTime() : Math.Clamp(at, 0, 1);
+        if (tab != "Notes") await SetTab("Notes");
+        StateHasChanged();
+        await Task.Yield();
+        try { await noteRef.FocusAsync(); } catch (Exception) { /* not rendered yet */ }
+    });
+
+    [JSInvokable]
+    public Task RemoveHighlight(int id) => InvokeAsync(async () =>
+    {
+        if (notes.FirstOrDefault(n => n.Id == id && n.Kind == NoteKind.Highlight) is not { } n) return;
+        await DeleteHighlight(n);
+        StateHasChanged();
+    });
 
     private async Task SaveEdit(Note n)
     {
@@ -1981,6 +2207,7 @@ else
     public async ValueTask DisposeAsync()
     {
         Library.Changed -= OnLibraryChanged;
+        Prep.Changed -= OnPrepChanged;
         Transcripts.Changed -= OnServiceChanged;
         Transcoder.Changed -= OnTranscoderChanged;
         Transcoder.Changed -= OnAudioMaybeReady;

@@ -4,9 +4,10 @@
 
 let dotnet = null;
 let aiOn = false;
-let bar = null, askBtn = null, markBtn = null;
+let bar = null, askBtn = null, markBtn = null, noteBtn = null, unmarkBtn = null;
 let pendingText = "";
 let pendingFrame = null;
+let pendingMark = null; // the highlight clicked on the page, offered for removal
 
 const BLOCKS = "h1,h2,h3,h4,h5,h6,p,li,blockquote,dt,dd,figcaption,th,td,summary";
 const SKIP = "pre,nav,header,footer,aside,script,style,noscript,template,button,.crumb,.src";
@@ -24,7 +25,9 @@ export function init(ref, ai, labels) {
     bar.hidden = true;
     askBtn = document.createElement("button");
     markBtn = document.createElement("button");
-    for (const b of [askBtn, markBtn]) {
+    noteBtn = document.createElement("button");
+    unmarkBtn = document.createElement("button");
+    for (const b of [askBtn, markBtn, noteBtn, unmarkBtn]) {
       b.type = "button";
       // Keep the selection: a plain click would clear it before the handler runs.
       b.addEventListener("mousedown", (e) => e.preventDefault());
@@ -38,32 +41,51 @@ export function init(ref, ai, labels) {
     markBtn.addEventListener("click", () => {
       const text = pendingText, frame = pendingFrame;
       if (!text || !frame || !dotnet) return;
-      const sel = frame.contentWindow.getSelection();
-      const doc = frame.contentDocument;
-      // Where on the page it is (0–1), to list highlights in reading order.
-      let at = 0;
-      try {
-        const top = sel.getRangeAt(0).getBoundingClientRect().top + frame.contentWindow.scrollY;
-        at = Math.min(1, Math.max(0, top / Math.max(1, doc.documentElement.scrollHeight)));
-      } catch { /* keep 0 */ }
-      sel.removeAllRanges();
+      const at = selectionAt(frame);
+      frame.contentWindow.getSelection().removeAllRanges();
       hideBar();
       dotnet.invokeMethodAsync("AddHighlight", text, at).catch(() => {});
+    });
+    noteBtn.addEventListener("click", () => {
+      const text = pendingText, frame = pendingFrame;
+      if (!text || !dotnet) return;
+      const at = frame ? selectionAt(frame) : 0;
+      hideBar();
+      dotnet.invokeMethodAsync("NoteAbout", text, at).catch(() => {});
+    });
+    unmarkBtn.addEventListener("click", () => {
+      const id = pendingMark;
+      hideBar();
+      if (id && dotnet) dotnet.invokeMethodAsync("RemoveHighlight", id).catch(() => {});
     });
     document.body.appendChild(bar);
     // The lesson frame's load event doesn't bubble, but it does pass the capture phase.
     document.addEventListener("load", (e) => { if (isLessonFrame(e.target)) hookFrame(e.target); }, true);
     for (const ev of ["mouseup", "keyup", "touchend"]) document.addEventListener(ev, () => setTimeout(() => checkSelection(window, null), 0));
     document.addEventListener("scroll", hideBar, true);
+    document.addEventListener("mousedown", (e) => { if (pendingMark && !bar.contains(e.target)) hideBar(); }, true);
     for (const ev of ["mousemove", "keydown", "scroll", "wheel", "touchstart", "pointerdown"]) document.addEventListener(ev, active, { capture: true, passive: true });
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flush(); });
     window.addEventListener("pagehide", flush);
     setInterval(tick, 1000);
   }
   const l = typeof labels === "string" ? { ask: labels } : (labels || {});
-  askBtn.textContent = "✦ " + (l.ask || "Ask AI");
-  markBtn.textContent = "🖍 " + (l.highlight || "Highlight");
+  label(askBtn, "sparkles", l.ask || "Ask AI");
+  label(markBtn, "highlighter", l.highlight || "Highlight");
+  label(noteBtn, "sticky-note", l.note || "Note");
+  label(unmarkBtn, "x", l.unmark || "Remove highlight");
   document.querySelectorAll(".viewer.article iframe").forEach((f) => { if (f.contentDocument?.readyState === "complete") hookFrame(f); });
+}
+
+/** A button's icon (from the app's Lucide sprite) and text. */
+function label(button, icon, text) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", `icons.svg#${icon}`);
+  svg.appendChild(use);
+  button.replaceChildren(svg, document.createTextNode(text));
 }
 
 export function dispose() {
@@ -72,6 +94,15 @@ export function dispose() {
   stop();
   hideBar();
   dotnet = null;
+}
+
+/** Where the selection is on the page (0–1), to list highlights and notes in reading order. */
+function selectionAt(frame) {
+  try {
+    const sel = frame.contentWindow.getSelection();
+    const top = sel.getRangeAt(0).getBoundingClientRect().top + frame.contentWindow.scrollY;
+    return Math.min(1, Math.max(0, top / Math.max(1, frame.contentDocument.documentElement.scrollHeight)));
+  } catch { return 0; }
 }
 
 function isLessonFrame(el) { return el?.tagName === "IFRAME" && !!el.closest(".viewer.article"); }
@@ -92,11 +123,14 @@ function hookFrame(frame) {
   (doc.head || doc.documentElement).appendChild(style);
   for (const ev of ["mouseup", "keyup", "touchend"]) doc.addEventListener(ev, () => setTimeout(() => checkSelection(frame.contentWindow, frame), 0));
   doc.addEventListener("scroll", hideBar, true);
+  doc.addEventListener("mousedown", () => { if (pendingMark) hideBar(); }, true);
   for (const ev of ["mousemove", "keydown", "scroll", "wheel", "touchstart", "pointerdown"]) doc.addEventListener(ev, active, { capture: true, passive: true });
   // While listening, a click on a paragraph continues from there (links still work as links).
   doc.addEventListener("click", (e) => {
-    if (!speech || speech.frame !== frame || e.target.closest("a[href]")) return;
-    if (!doc.getSelection().isCollapsed) return;
+    if (e.target.closest("a[href]") || !doc.getSelection().isCollapsed) return;
+    const mark = e.target.closest(`mark.${MARK}`);
+    if (mark && !speech) { offerUnmark(frame, mark); return; }
+    if (!speech || speech.frame !== frame) return;
     const block = e.target.closest(BLOCKS);
     const i = block ? speech.blocks.indexOf(block) : -1;
     if (i >= 0) { speech.block = i; speech.sentence = 0; speak(); }
@@ -113,12 +147,11 @@ function hookFrame(frame) {
 // ---------- select to ask or highlight ----------
 
 function checkSelection(win, frame) {
-  if (!bar) return;
+  if (!bar || !dotnet) return;
   const canMark = !!frame && !!marks.lessonId && frameShows(frame, marks.lessonId);
-  if (!aiOn && !canMark) return;
   const sel = win.getSelection();
   const text = sel && !sel.isCollapsed ? sel.toString().replace(/\s+/g, " ").trim() : "";
-  if (text.length < 3) { if (win === window || pendingFrame === frame) hideBar(); return; }
+  if (text.length < 3) { if ((win === window || pendingFrame === frame) && !pendingMark) hideBar(); return; }
   // In Lyceum's own page, only the lesson's text and transcript offer it.
   if (!frame) {
     const node = sel.anchorNode?.nodeType === 1 ? sel.anchorNode : sel.anchorNode?.parentElement;
@@ -126,6 +159,9 @@ function checkSelection(win, frame) {
   }
   askBtn.hidden = !aiOn;
   markBtn.hidden = !canMark;
+  noteBtn.hidden = false;
+  unmarkBtn.hidden = true;
+  pendingMark = null;
   const rect = sel.getRangeAt(0).getBoundingClientRect();
   let x = rect.left + rect.width / 2, y = rect.top;
   if (frame) { const f = frame.getBoundingClientRect(); x += f.left; y += f.top; }
@@ -141,6 +177,24 @@ function hideBar() {
   if (bar) bar.hidden = true;
   pendingText = "";
   pendingFrame = null;
+  pendingMark = null;
+}
+
+/** A click on a highlight on the page offers to remove it. */
+function offerUnmark(frame, mark) {
+  const id = Number(mark.dataset.id);
+  if (!id || !bar) return;
+  askBtn.hidden = markBtn.hidden = noteBtn.hidden = true;
+  unmarkBtn.hidden = false;
+  pendingText = "";
+  pendingFrame = frame;
+  bar.hidden = false;
+  const r = mark.getBoundingClientRect(), f = frame.getBoundingClientRect();
+  const w = bar.offsetWidth, h = bar.offsetHeight;
+  const x = f.left + r.left + r.width / 2, y = f.top + r.top;
+  bar.style.left = Math.min(Math.max(8, x - w / 2), window.innerWidth - w - 8) + "px";
+  bar.style.top = (y - h - 10 < 8 ? y + r.height + 10 : y - h - 10) + "px";
+  pendingMark = id;
 }
 
 // ---------- highlights ----------

@@ -24,14 +24,13 @@
 <main class="home">
     @if (VisibleCourses.Count == 0)
     {
-        <div class="empty">
-            <h1>No courses found</h1>
+        <EmptyState Title="No courses found" IconName="folder">
             <p>Put each course in its own folder inside <code>@Library.RootPath</code>. New folders show up automatically.</p>
-        </div>
+        </EmptyState>
     }
     else if (!string.IsNullOrWhiteSpace(query))
     {
-        <h1 class="page-title">Results for “@query”</h1>
+        <PageHeader Title="@($"Results for “{query}”")" />
         @if (matchingCourses.Count > 0)
         {
             <div class="grid">
@@ -48,7 +47,7 @@
                         <a href="@($"course/{course.Id}/{lesson.Id}")">
                             @LessonThumb(lesson)
                             <span class="t">@lesson.Title<span class="muted tiny block">@course.Title</span></span>
-                            <span class="muted tiny">@Format.Clock(lesson.DurationSeconds)</span>
+                            <span class="muted tiny">@(lesson.Kind == LessonKind.Video ? Format.Clock(lesson.DurationSeconds) : Format.Long(lesson.DurationSeconds ?? 0))</span>
                         </a>
                     </li>
                 }
@@ -80,11 +79,11 @@
     }
     else
     {
-        <h1 class="page-title">@L["Welcome back, {0}", UserName]</h1>
+        <PageHeader Title="@L["Welcome back, {0}", UserName]" />
         <div class="summary">
             <div><strong>@VisibleCourses.Count</strong><span>@L["courses"]</span></div>
             <div><strong>@VisibleCourses.Sum(c => c.LessonCount)</strong><span>@L["lessons"]</span></div>
-            <div><strong>@Format.Long(VisibleCourses.Sum(c => c.TotalSeconds))</strong><span>@L["of video"]</span></div>
+            <div><strong>@Format.Long(VisibleCourses.Sum(c => c.TotalSeconds))</strong><span>@L["to watch and read"]</span></div>
             <div><strong>@stats.Values.Sum(s => s.Completed)</strong><span>@L["lessons completed"]</span></div>
         </div>
 

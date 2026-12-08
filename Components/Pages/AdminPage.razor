@@ -17,10 +17,10 @@
 <TopNav />
 
 <main class="home">
-    <div class="page-head">
-        <h1 class="page-title">@L["Admin dashboard"]</h1>
+    <PageHeader Title="@L["Admin dashboard"]">
+        <a class="btn ghost small" href="admin/design"><Icon Name="layers" /> Design system</a>
         <button class="btn ghost small" @onclick="Load"><Icon Name="refresh-cw" /> @L["Refresh"]</button>
-    </div>
+    </PageHeader>
 
     <div class="summary">
         <div><strong>@users.Count</strong><span>@L["users"]</span></div>
@@ -30,7 +30,7 @@
         <div><strong>@Format.Long(rows.Sum(r => r.Week))</strong><span>@L["watched this week"]</span></div>
     </div>
 
-    <div class="admin-grid" style="margin-top:20px">
+    <div class="admin-grid section-gap">
         <section class="panel">
             <h2><span class="live-dot"></span>@L["Watching now"]</h2>
             @{ var live = Presence.Active(TimeSpan.FromMinutes(2)); }
