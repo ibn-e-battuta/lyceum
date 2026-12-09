@@ -539,7 +539,16 @@ else
         nextLesson = lessonIndex < lessons.Count - 1 ? lessons[lessonIndex + 1] : null;
     }
 
+    private bool disposed;
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // The page can close, or lose its connection, while these calls wait for the browser: nothing to finish then.
+        try { await AfterRenderAsync(firstRender); }
+        catch (Exception ex) when (ex is JSDisconnectedException || disposed && ex is ObjectDisposedException or TaskCanceledException or JSException) { }
+    }
+
+    private async Task AfterRenderAsync(bool firstRender)
     {
         if (firstRender)
         {
@@ -2248,6 +2257,7 @@ else
 
     public async ValueTask DisposeAsync()
     {
+        disposed = true;
         Library.Changed -= OnLibraryChanged;
         Prep.Changed -= OnPrepChanged;
         Transcripts.Changed -= OnServiceChanged;
@@ -2267,7 +2277,8 @@ else
                 if (cast is not null) await cast.DisposeAsync();
                 if (reader is not null) { await reader.InvokeVoidAsync("dispose"); await reader.DisposeAsync(); }
             }
-            catch (JSDisconnectedException) { }
+            // The browser is gone, or stopped answering: there is nothing left to tidy up in it.
+            catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or JSException) { }
         }
         selfRef?.Dispose();
     }

@@ -236,6 +236,14 @@ app.Use((ctx, next) =>
         h.TryAdd("X-Content-Type-Options", "nosniff");
         h.TryAdd("Referrer-Policy", "same-origin");
         h.TryAdd("X-Frame-Options", "SAMEORIGIN");
+        // Pages must reach the browser as sent. A proxy that adds its own scripts (Cloudflare's analytics and bot
+        // check add an iframe to <body>) changes the page Blazor manages, and the page stops working.
+        if (ctx.Response.ContentType?.StartsWith("text/html", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            var cache = h.CacheControl.ToString();
+            if (!cache.Contains("no-transform", StringComparison.OrdinalIgnoreCase))
+                h.CacheControl = cache.Length == 0 ? "no-transform" : cache + ", no-transform";
+        }
         return Task.CompletedTask;
     });
     return next(ctx);
