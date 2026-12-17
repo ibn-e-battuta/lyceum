@@ -1,0 +1,20 @@
+@* Chapter markers under the video; player.js moves the playhead. *@
+
+@if (Chapters.Count > 0)
+{
+    var total = Duration ?? Chapters[^1].End;
+    <div class="chapter-bar" id="chapter-bar" data-duration="@total.ToString(System.Globalization.CultureInfo.InvariantCulture)">
+        @foreach (var ch in Chapters)
+        {
+            <button style="flex:@((ch.End - ch.Start).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture))" title="@Format.Clock(Math.Max(ch.Start, 0.5)) · @ch.Title"
+                    @onclick="() => Ctx.Seek(ch.Start)"></button>
+        }
+        <span class="playhead"></span>
+    </div>
+}
+
+@code {
+    [CascadingParameter] public LessonContext Ctx { get; set; } = default!;
+    [Parameter, EditorRequired] public IReadOnlyList<Chapter> Chapters { get; set; } = default!;
+    [Parameter] public double? Duration { get; set; }
+}

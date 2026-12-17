@@ -1,0 +1,94 @@
+@* Ratings and reviews of a course: yours to write, and the household's. *@
+@inject CourseReviewService Reviews
+
+<section class="panel course-reviews" id="reviews">
+    <div class="study-head">
+        <h2><Icon Name="star" /> @L["Ratings & reviews"]</h2>
+        @if (all.Count > 0) { <StarRating Value="@all.Average(r => r.Stars)" Count="all.Count" /> }
+    </div>
+
+    @if (!IsGuest)
+    {
+        @if (editing)
+        {
+            <div class="review-editor">
+                <StarRating Value="stars" ValueChanged="v => stars = v" />
+                <textarea rows="3" maxlength="@CourseReviewService.MaxText" placeholder="@L["What did you think? Who is it for? (optional)"]" @bind="text" @bind:event="oninput"></textarea>
+                <div class="row">
+                    <button class="btn primary small" disabled="@(stars == 0)" @onclick="Save">@L["Save review"]</button>
+                    <button class="btn ghost small" @onclick="() => editing = false">@L["Cancel"]</button>
+                    @if (Mine is not null)
+                    {
+                        <button class="btn ghost small push" @onclick="() => Delete(UserId)"><Icon Name="trash-2" /> @L["Delete"]</button>
+                    }
+                </div>
+            </div>
+        }
+        else if (Mine is null)
+        {
+            <button class="btn ghost small" @onclick="Edit"><Icon Name="star" /> @L["Rate this course"]</button>
+        }
+    }
+
+    @if (all.Count == 0)
+    {
+        <p class="muted tiny">@L["No ratings yet."]</p>
+    }
+    @foreach (var r in all)
+    {
+        <div class="note review">
+            <span class="avatar">@(r.Author.Length > 0 ? char.ToUpperInvariant(r.Author[0]) : '?')</span>
+            <div class="note-body">
+                <div class="muted tiny"><strong>@(r.UserId == UserId ? L["You"] : r.Author)</strong> · <StarRating Value="r.Stars" /> · @Format.Ago(r.UpdatedAt)</div>
+                @if (r.Text is not null) { <div class="note-text">@r.Text</div> }
+            </div>
+            <div class="note-actions">
+                @if (r.UserId == UserId && !editing)
+                {
+                    <button class="icon-btn" title="@L["Edit"]" @onclick="Edit"><Icon Name="pencil" /></button>
+                }
+                else if (IsAdmin && r.UserId != UserId)
+                {
+                    <button class="icon-btn" title="@L["Delete"]" @onclick="() => Delete(r.UserId)"><Icon Name="trash-2" /></button>
+                }
+            </div>
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public Course Course { get; set; } = default!;
+    [Parameter, EditorRequired] public int UserId { get; set; }
+    [Parameter] public bool IsAdmin { get; set; }
+    [Parameter] public bool IsGuest { get; set; }
+
+    private List<CourseReviewView> all = [];
+    private bool editing;
+    private int stars;
+    private string text = "";
+    private CourseReviewView? Mine => all.FirstOrDefault(r => r.UserId == UserId);
+
+    protected override async Task OnParametersSetAsync() => all = await Reviews.ForCourseAsync(Course);
+
+    private void Edit()
+    {
+        stars = Mine?.Stars ?? 0;
+        text = Mine?.Text ?? "";
+        editing = true;
+    }
+
+    private async Task Save()
+    {
+        if (IsGuest || stars == 0) return;
+        await Reviews.SaveAsync(UserId, Course, stars, text);
+        editing = false;
+        all = await Reviews.ForCourseAsync(Course);
+    }
+
+    private async Task Delete(int ofUser)
+    {
+        await Reviews.DeleteAsync(UserId, Course, ofUser, IsAdmin);
+        editing = false;
+        all = await Reviews.ForCourseAsync(Course);
+    }
+}

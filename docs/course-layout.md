@@ -12,7 +12,7 @@ How Lyceum turns folders into courses, and how to lay out a course so it shows u
 | `.md` `.markdown` | **Reading lesson**, rendered with headings, tables, images and highlighted code. `README`, `CHANGES`, `CHANGELOG`, `LICENSE`, `CONTRIBUTING`, `CODE_OF_CONDUCT` and `SECURITY` stay downloads. |
 | `.srt` `.vtt` | **Subtitles** for the video with the same name. |
 | `cover.jpg` and similar | **Course cover** (see [Covers](#covers)). |
-| `course.json` | **Course details**: title, author, description, cover and sections. |
+| `course.json` | **Course details**: title, author, description, cover, tags and sections. |
 | Anything else (`.epub`, `.zip`, `.pptx`, `.docx`, `.txt`, images…) | **Download only.** It's an attachment of a lesson or a file of its section. |
 
 EPUB, Word and PowerPoint files can't be read inside Lyceum. Keep a PDF (or Markdown/HTML) copy beside them if you want to read them there.

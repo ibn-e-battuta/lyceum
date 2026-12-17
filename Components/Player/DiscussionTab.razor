@@ -1,0 +1,69 @@
+@* Household comments on a lesson, plus comments saved from the course website. *@
+@inject CommentService Comments
+
+<div class="notes discussion">
+    <p class="muted tiny">@L["Questions and thoughts about this lesson, visible to everyone in the household who can open this course."]</p>
+    @foreach (var c in Items)
+    {
+        <div class="note">
+            @if (c.Seconds is { } sec && Ctx.IsVideo)
+            {
+                <button class="stamp" @onclick="() => Ctx.Seek(sec)">@Format.Clock(Math.Max(sec, 0.5))</button>
+            }
+            else
+            {
+                <span class="avatar">@(c.Author.Length > 0 ? char.ToUpperInvariant(c.Author[0]) : '?')</span>
+            }
+            <div class="note-body">
+                <div class="muted tiny"><strong>@c.Author</strong> · @Format.Ago(c.CreatedAt)</div>
+                <div class="note-text">@c.Text</div>
+            </div>
+            @if (c.UserId == Ctx.UserId || Ctx.IsAdmin)
+            {
+                <div class="note-actions"><button class="icon-btn" title="@L["Delete"]" @onclick="() => Delete(c)"><Icon Name="trash-2" /></button></div>
+            }
+        </div>
+    }
+    @if (Items.Count == 0) { <p class="muted">@L["No comments yet. Start the conversation!"]</p> }
+    @if (CourseText.SiteComments(Ctx.Lesson) is { } saved)
+    {
+        <h3 class="res-head">@L["From the course website"]</h3>
+        <div class="md site-comments">@CourseText.Render(saved, Ctx.Course)</div>
+    }
+    <div class="note-editor">
+        <textarea rows="3" maxlength="2000" placeholder="@L["Write a comment…"]" @bind="text" @bind:event="oninput"></textarea>
+        <div class="row">
+            @if (Ctx.IsVideo)
+            {
+                <label class="toggle tiny"><input type="checkbox" @bind="atTime" /> @L["Link to the current moment"]</label>
+            }
+            <button class="btn primary small push" disabled="@string.IsNullOrWhiteSpace(text)" @onclick="Post">@L["Post"]</button>
+        </div>
+    </div>
+</div>
+
+@code {
+    [CascadingParameter] public LessonContext Ctx { get; set; } = default!;
+    /// <summary>The lesson's comments; the page counts them for the tab.</summary>
+    [Parameter, EditorRequired] public List<CommentView> Items { get; set; } = default!;
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private string text = "";
+    private bool atTime = true;
+
+    private async Task Post()
+    {
+        if (Ctx.IsGuest || string.IsNullOrWhiteSpace(text)) return;
+        double? at = atTime && Ctx.IsVideo ? await Ctx.CurrentTime() : null;
+        if (await Comments.AddAsync(Ctx.UserId, Ctx.Course, Ctx.Lesson, text, at) is { } c) Items.Add(c);
+        text = "";
+        await OnChanged.InvokeAsync();
+    }
+
+    private async Task Delete(CommentView c)
+    {
+        await Comments.DeleteAsync(c.Id, Ctx.UserId, Ctx.IsAdmin);
+        Items.Remove(c);
+        await OnChanged.InvokeAsync();
+    }
+}

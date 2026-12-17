@@ -1,0 +1,53 @@
+@* Settings → Calendar feed: a private iCal address for calendar apps (study sessions, flashcards due, finish dates). *@
+@inject CalendarService Calendar
+@inject NavigationManager Nav
+
+<section class="panel" id="calendar">
+    <h2><Icon Name="calendar" /> @L["Calendar feed"]</h2>
+    <p class="muted tiny">@L["Subscribe in Google Calendar, Apple Calendar or Outlook to see your daily study session (at your reminder time), days with flashcards due, when you'd finish the courses you're taking, and when your guest links end."]</p>
+    @if (url is not null)
+    {
+        <p class="good tiny">@L["Copy this address now and add it to your calendar app as a subscription — it won't be shown again:"]</p>
+        <div class="api-key">@url</div>
+        <div class="row">
+            <a class="btn ghost small" href="@WebcalUrl" title="@L["Opens your calendar app"]"><Icon Name="calendar" /> @L["Subscribe"]</a>
+        </div>
+    }
+    else if (hasFeed)
+    {
+        <p class="tiny">@L["Your calendar feed is on. Make a new address if the old one leaked; the old one stops working."]</p>
+    }
+    <div class="row">
+        <button class="btn ghost small" @onclick="Create">@(hasFeed ? L["Make a new address"] : L["Create calendar feed"])</button>
+        @if (hasFeed)
+        {
+            <button class="btn ghost small" @onclick="Revoke"><Icon Name="trash-2" /> @L["Turn off"]</button>
+        }
+    </div>
+    <p class="muted tiny">@L["Anyone with the address can see these events, so keep it private. Calendar apps check for changes every few hours."]</p>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public int UserId { get; set; }
+
+    private bool hasFeed;
+    private string? url;
+
+    private string? WebcalUrl => url is null ? null : System.Text.RegularExpressions.Regex.Replace(url, "^https?://", "webcal://");
+
+    protected override async Task OnInitializedAsync() => hasFeed = await Calendar.HasFeedAsync(UserId);
+
+    private async Task Create()
+    {
+        var token = await Calendar.CreateTokenAsync(UserId);
+        url = $"{Nav.BaseUri}calendar/{token}.ics";
+        hasFeed = true;
+    }
+
+    private async Task Revoke()
+    {
+        await Calendar.RevokeAsync(UserId);
+        hasFeed = false;
+        url = null;
+    }
+}

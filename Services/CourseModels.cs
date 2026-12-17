@@ -86,6 +86,8 @@ public sealed record Course(
     public int LibraryId { get; init; } = 1;
     /// <summary>Total size of lessons and attachments on disk.</summary>
     public long TotalBytes { get; init; }
+    /// <summary>Tags from course.json ("tags": ["rust", "beginner"]). Admins can add more in Lyceum (see TagService).</summary>
+    public IReadOnlyList<string> ManifestTags { get; init; } = [];
 }
 
 /// <summary>Optional course.json inside a course folder.</summary>
@@ -96,6 +98,8 @@ public sealed class CourseManifest
     public string? Description { get; set; }
     /// <summary>Image file name inside the course folder, e.g. "cover.jpg".</summary>
     public string? Cover { get; set; }
+    /// <summary>Categories for the course, e.g. ["Programming", "Rust"]. Shown as tags and filters.</summary>
+    public List<string>? Tags { get; set; }
     /// <summary>Custom sections for a flat course. Start is the 1-based lesson number where the section begins.</summary>
     public List<ManifestSection>? Sections { get; set; }
 }

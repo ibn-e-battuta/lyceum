@@ -1,0 +1,171 @@
+@page "/collections"
+@inherits AppPage
+@inject CollectionService Collections
+@inject CourseLibrary Library
+@inject ProgressService ProgressService
+
+<PageTitle>@L["Collections"] · Lyceum</PageTitle>
+
+<TopNav />
+
+<main class="home narrow">
+    <PageHeader Title="@L["Collections"]">
+        <Description>@L["Group courses however you like — “Weekend projects”, “For the kids”, “Frontend”. Unlike learning paths they have no order. Share one to let your household browse it."]</Description>
+    </PageHeader>
+
+    <form class="row new-path" @onsubmit="Create" @onsubmit:preventDefault>
+        <input placeholder="@L["New collection name"]" maxlength="@CollectionService.MaxName" @bind="newName" @bind:event="oninput" />
+        <button class="btn primary" type="submit" disabled="@string.IsNullOrWhiteSpace(newName)">@L["Create collection"]</button>
+    </form>
+
+    @if (list.Count == 0)
+    {
+        <EmptyState Title="@L["No collections yet"]" IconName="library" Compact="true">
+            <p class="muted">@L["Create one above, or use “Add to collection” on a course's page."]</p>
+        </EmptyState>
+    }
+
+    @foreach (var c in list)
+    {
+        var courses = c.CoursePaths.Select(Library.GetCourseByFolder).OfType<Course>().Where(x => CourseLibrary.CanAccess(x, Access)).ToList();
+        <section class="panel path">
+            <div class="path-head">
+                @if (editing == c.Id)
+                {
+                    <input @bind="editName" @bind:event="oninput" maxlength="@CollectionService.MaxName" />
+                }
+                else
+                {
+                    <h2><Icon Name="library" /> <a href="@($"courses?collection={c.Id}")">@c.Name</a></h2>
+                }
+                <span class="muted tiny">@(courses.Count == 1 ? L["1 course"] : L["{0} courses", courses.Count])@(c.Mine ? "" : " · " + L["shared by {0}", c.Owner])</span>
+                @if (c.Mine)
+                {
+                    <span class="push"></span>
+                    <button class="icon-btn @(c.Shared ? "on" : "")" title="@(c.Shared ? L["Shared with the household — click to make private"] : L["Private — click to share with the household"])" @onclick="() => ToggleShared(c)"><Icon Name="@(c.Shared ? "users" : "lock")" /></button>
+                    @if (editing != c.Id)
+                    {
+                        <button class="icon-btn" title="@L["Edit"]" @onclick="() => StartEdit(c)"><Icon Name="pencil" /></button>
+                    }
+                    <button class="icon-btn" title="@L["Delete collection"]" @onclick="() => Delete(c)"><Icon Name="trash-2" /></button>
+                }
+            </div>
+            @if (editing == c.Id)
+            {
+                <textarea rows="2" maxlength="@CollectionService.MaxDescription" placeholder="@L["Description (optional)"]" @bind="editDescription" @bind:event="oninput"></textarea>
+                <div class="row">
+                    <button class="btn primary small" @onclick="() => SaveEdit(c)">@L["Save"]</button>
+                    <button class="btn ghost small" @onclick="() => editing = null">@L["Cancel"]</button>
+                </div>
+            }
+            else if (c.Description is not null)
+            {
+                <p class="muted">@c.Description</p>
+            }
+
+            @if (courses.Count > 0)
+            {
+                <ul class="collection-courses">
+                    @foreach (var course in courses)
+                    {
+                        var s = stats.GetValueOrDefault(course.Id);
+                        <li>
+                            <a href="@($"course/{course.Id}")">
+                                <span class="lthumb" style="background-image:url('@course.CoverUrl'), @Format.Gradient(course.Title)"></span>
+                                <span class="t">@course.Title<span class="muted tiny block">@(course.LessonCount == 1 ? L["1 lesson"] : L["{0} lessons", course.LessonCount])@(s?.Started == true ? $" · {s.Percent}%" : "")</span></span>
+                            </a>
+                            @if (c.Mine)
+                            {
+                                <button class="icon-btn" title="@L["Remove from collection"]" @onclick="() => Remove(c, course)"><Icon Name="x" /></button>
+                            }
+                        </li>
+                    }
+                </ul>
+            }
+
+            @if (c.Mine)
+            {
+                <div class="row">
+                    <select @bind="adding[c.Id]">
+                        <option value="">@L["Add a course…"]</option>
+                        @foreach (var course in Library.CoursesFor(Access).Where(x => !c.CoursePaths.Contains(x.FolderName)).OrderBy(x => x.Title, StringComparer.OrdinalIgnoreCase))
+                        {
+                            <option value="@course.FolderName">@course.Title</option>
+                        }
+                    </select>
+                    <button class="btn ghost small" disabled="@string.IsNullOrEmpty(adding.GetValueOrDefault(c.Id))" @onclick="() => Add(c)">@L["Add"]</button>
+                </div>
+            }
+        </section>
+    }
+</main>
+
+@code {
+    private List<CollectionView> list = [];
+    private Dictionary<string, CourseStats> stats = [];
+    private readonly Dictionary<int, string> adding = [];
+    private string newName = "";
+    private int? editing;
+    private string editName = "", editDescription = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await EnsureUserAsync();
+        if (SendGuestToCourse()) return;
+        stats = await ProgressService.StatsAsync(UserId, Library.CoursesFor(Access).ToList());
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        list = await Collections.ListAsync(UserId);
+        foreach (var c in list) adding.TryAdd(c.Id, "");
+    }
+
+    private async Task Create()
+    {
+        await Collections.CreateAsync(UserId, newName);
+        newName = "";
+        await LoadAsync();
+    }
+
+    private void StartEdit(CollectionView c)
+    {
+        editing = c.Id;
+        editName = c.Name;
+        editDescription = c.Description ?? "";
+    }
+
+    private async Task SaveEdit(CollectionView c)
+    {
+        await Collections.UpdateAsync(UserId, c.Id, editName, editDescription);
+        editing = null;
+        await LoadAsync();
+    }
+
+    private async Task ToggleShared(CollectionView c)
+    {
+        await Collections.UpdateAsync(UserId, c.Id, shared: !c.Shared);
+        await LoadAsync();
+    }
+
+    private async Task Delete(CollectionView c)
+    {
+        await Collections.DeleteAsync(UserId, c.Id);
+        await LoadAsync();
+    }
+
+    private async Task Add(CollectionView c)
+    {
+        if (adding.GetValueOrDefault(c.Id) is not { Length: > 0 } folder || Library.GetCourseByFolder(folder) is not { } course) return;
+        await Collections.SetCourseAsync(UserId, c.Id, course, true);
+        adding[c.Id] = "";
+        await LoadAsync();
+    }
+
+    private async Task Remove(CollectionView c, Course course)
+    {
+        await Collections.SetCourseAsync(UserId, c.Id, course, false);
+        await LoadAsync();
+    }
+}

@@ -8,11 +8,16 @@
 @inject ActivityService Activity
 @inject WatchTimeService WatchTime
 @inject ReviewService Reviews
+@inject QueueService Queue
+@inject AchievementService Achievements
+@inject NavigationManager Nav
 
 <PageTitle>@L["Home"] · Lyceum</PageTitle>
 
 <TopNav>
-    <input class="search" type="search" placeholder="@L["Search courses, lessons and transcripts…"]" @bind="query" @bind:event="oninput" @bind:after="SearchTranscripts" />
+    <form class="search-form" @onsubmit="OpenSearch" @onsubmit:preventDefault>
+        <input class="search" type="search" placeholder="@L["Search courses, lessons and transcripts…"]" @bind="query" @bind:event="oninput" @bind:after="SearchTranscripts" />
+    </form>
     @if (IsAdmin)
     {
         <button class="btn ghost hide-mobile" @onclick="Rescan" disabled="@scanning" title="Pick up new or changed course folders">
@@ -30,7 +35,9 @@
     }
     else if (!string.IsNullOrWhiteSpace(query))
     {
-        <PageHeader Title="@($"Results for “{query}”")" />
+        <PageHeader Title="@L["Results for “{0}”", query]">
+            <a class="btn ghost small" href="@($"search?q={Uri.EscapeDataString(Q)}")"><Icon Name="search" /> @L["More results and filters"]</a>
+        </PageHeader>
         @if (matchingCourses.Count > 0)
         {
             <div class="grid">
@@ -133,6 +140,38 @@
             </div>
         }
 
+        @if (queue.Count > 0)
+        {
+            <h2 class="row-title">@L["Up next in your queue"] <a class="tiny accent" href="queue">@L["All {0}", queue.Count] <Icon Name="arrow-right" Class="trailing" /></a></h2>
+            <div class="continue">
+                @foreach (var e in queue.Take(3))
+                {
+                    <a class="continue-card" href="@($"course/{e.Course.Id}/{e.Lesson.Id}?play=1&queue=1")" title="@L["Play queue"]">
+                        <div class="thumb small" style="@ThumbStyle(e.Course, e.Lesson)">
+                            <span class="play"><Icon Name="play" /></span>
+                        </div>
+                        <div class="continue-body">
+                            <div class="muted tiny">@e.Course.Title</div>
+                            <div class="continue-lesson">@e.Lesson.Title</div>
+                            <div class="muted tiny">@(e.Lesson.Kind == LessonKind.Video ? Format.Clock(e.Lesson.DurationSeconds) : L["Reading"])</div>
+                        </div>
+                    </a>
+                }
+            </div>
+        }
+
+        @if (newBadges.Count > 0)
+        {
+            <a class="new-badges panel" href="achievements">
+                <Icon Name="award" Class="big" />
+                <span>
+                    <strong>@(newBadges.Count == 1 ? L["New badge: {0}", L[newBadges[0].Def.Title]] : L["{0} new badges", newBadges.Count])</strong>
+                    <span class="muted tiny block">@string.Join(" · ", newBadges.Take(4).Select(b => L[b.Def.Title]))</span>
+                </span>
+                <Icon Name="arrow-right" Class="trailing push" />
+            </a>
+        }
+
         @if (paths.Count > 0)
         {
             <h2 class="row-title">@L["Learning paths"] <a class="tiny accent" href="paths">@L["Manage"] <Icon Name="arrow-right" Class="trailing" /></a></h2>
@@ -206,6 +245,8 @@
     private int dueCards;
     private string query = "";
     private List<Course> suggestions = [];
+    private List<QueueEntry> queue = [];
+    private List<(AchievementDef Def, DateTime At)> newBadges = [];
     private bool scanning;
 
     private string Q => query.Trim();
@@ -241,6 +282,8 @@
         feed = await Activity.FeedAsync(UserId, Access);
         todayMinutes = (int)Math.Round(await WatchTime.TodaySecondsAsync(UserId) / 60);
         dueCards = (await Reviews.CountsAsync(UserId, Access)).Due;
+        queue = await Queue.ListAsync(UserId, Access);
+        newBadges = await Achievements.RecentAsync(UserId, DateTime.UtcNow.AddDays(-7));
         inProgress = Library.CoursesFor(Access)
             .Where(c => stats[c.Id].Started && stats[c.Id].Completed < stats[c.Id].Total && !MetaOf(c).Archived)
             .OrderByDescending(c => stats[c.Id].LastWatched)
@@ -261,6 +304,11 @@
         await Task.Delay(250); // debounce typing
         if (q != Q) return;
         transcriptHits = await Transcripts.SearchAsync(q, Access);
+    }
+
+    private void OpenSearch()
+    {
+        if (Q.Length > 0) Nav.NavigateTo($"search?q={Uri.EscapeDataString(Q)}");
     }
 
     private async Task Rescan()

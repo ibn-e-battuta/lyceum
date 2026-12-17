@@ -9,7 +9,8 @@ namespace Lyceum.Api;
 public sealed record MeDto(int Id, string Username, string DisplayName, bool IsAdmin);
 public sealed record LibraryDto(int Id, string Name, int Courses);
 public sealed record CourseSummaryDto(string Id, string Title, string? Author, int LibraryId, int Lessons, int DurationSeconds,
-    int Completed, double Percent, DateTime? LastWatched, string? ResumeLessonId, string CoverUrl);
+    int Completed, double Percent, DateTime? LastWatched, string? ResumeLessonId, string CoverUrl,
+    IReadOnlyList<string>? Tags = null, double? Rating = null, int Ratings = 0);
 public sealed record LessonDto(string Id, string Title, string Kind, int? DurationSeconds, string MediaUrl, string? ThumbUrl,
     double Position, bool Completed);
 public sealed record SectionDto(string Title, string? Group, IReadOnlyList<LessonDto> Lessons);
@@ -46,12 +47,21 @@ public static class ApiEndpoints
                 .Select(l => new LibraryDto(l.Id, l.Name, lib.Courses.Count(c => c.LibraryId == l.Id)));
         });
 
-        api.MapGet("/courses", async (int? library, ClaimsPrincipal p, UserService users, CourseLibrary lib, ProgressService progress) =>
+        api.MapGet("/courses", async (int? library, string? tag, int? collection, ClaimsPrincipal p, UserService users, CourseLibrary lib, ProgressService progress,
+            TagService tags, CollectionService collections, CourseReviewService reviews) =>
         {
             var userId = p.GetUserId()!.Value;
             var courses = lib.CoursesFor(await users.ScopeAsync(userId)).Where(c => library is null || c.LibraryId == library).ToList();
+            var tagsOf = await tags.TagsOfAsync(courses);
+            if (tag is not null) courses = courses.Where(c => tagsOf[c.Id].Contains(tag, StringComparer.OrdinalIgnoreCase)).ToList();
+            if (collection is { } id)
+            {
+                if (await collections.GetAsync(userId, id) is not { } col) return Results.NotFound();
+                courses = courses.Where(c => col.CoursePaths.Contains(c.FolderName)).ToList();
+            }
             var stats = await progress.StatsAsync(userId, courses);
-            return courses.Select(c => Summary(c, stats[c.Id]));
+            var ratings = await reviews.RatingsAsync();
+            return Results.Ok(courses.Select(c => Summary(c, stats[c.Id], tagsOf[c.Id], ratings.GetValueOrDefault(c.FolderName))));
         });
 
         api.MapGet("/continue", async (ClaimsPrincipal p, UserService users, CourseLibrary lib, ProgressService progress) =>
@@ -126,17 +136,19 @@ public static class ApiEndpoints
             return Results.NoContent();
         });
 
-        api.MapGet("/search", async (string q, ClaimsPrincipal p, UserService users, CourseLibrary lib, TranscriptService transcripts) =>
+        // Everything at once, or only some kinds (in=courses,lessons,transcripts,reading,notes), optionally in one course, library or tag.
+        api.MapGet("/search", async (string q, string? @in, string? course, int? library, string? tag, int? limit, ClaimsPrincipal p, UserService users, SearchService search) =>
         {
-            var access = await users.ScopeAsync(p.GetUserId()!.Value);
-            q = q.Trim();
+            var userId = p.GetUserId()!.Value;
+            var r = await search.SearchAsync(userId, await users.ScopeAsync(userId),
+                new SearchQuery(q, SearchService.ParseKinds(@in), course, library, tag, Math.Clamp(limit ?? 40, 1, 200)));
             var results = new List<SearchHitDto>();
-            var courses = lib.CoursesFor(access).ToList();
-            results.AddRange(courses.Where(c => c.Title.Contains(q, StringComparison.OrdinalIgnoreCase)).Take(20)
-                .Select(c => new SearchHitDto("course", c.Id, null, c.Title, c.Author, null)));
-            results.AddRange(courses.SelectMany(c => c.AllLessons.Select(l => (c, l))).Where(x => x.l.Title.Contains(q, StringComparison.OrdinalIgnoreCase)).Take(40)
-                .Select(x => new SearchHitDto("lesson", x.c.Id, x.l.Id, x.l.Title, x.c.Title, null)));
-            results.AddRange((await transcripts.SearchAsync(q, access)).Select(h => new SearchHitDto("transcript", h.Course.Id, h.Lesson.Id, h.Lesson.Title, h.Text, h.Start)));
+            results.AddRange(r.Courses.Select(c => new SearchHitDto("course", c.Id, null, c.Title, c.Author, null)));
+            results.AddRange(r.Lessons.Select(x => new SearchHitDto("lesson", x.Course.Id, x.Lesson.Id, x.Lesson.Title, x.Course.Title, null)));
+            results.AddRange(r.Transcripts.Select(h => new SearchHitDto("transcript", h.Course.Id, h.Lesson.Id, h.Lesson.Title, h.Text, h.Start)));
+            results.AddRange(r.Reading.Select(h => new SearchHitDto("reading", h.Course.Id, h.Lesson.Id, h.Lesson.Title, h.Snippet, null)));
+            results.AddRange(r.Notes.Select(h => new SearchHitDto("note", h.Course.Id, h.Lesson.Id, h.Lesson.Title,
+                string.IsNullOrWhiteSpace(h.Note.Text) ? h.Note.Quote : h.Note.Text, h.Lesson.Kind == LessonKind.Video ? h.Note.Seconds : null)));
             return results;
         });
 
@@ -159,6 +171,8 @@ public static class ApiEndpoints
             await lib.RescanAsync();
             return Results.Ok(new { courses = lib.Courses.Count, lessons = lib.Courses.Sum(c => c.LessonCount) });
         }).RequireAuthorization("Admin");
+
+        api.MapStudyApi();
     }
 
     private static async Task<(Course Course, Lesson Lesson)?> Find(string lessonId, int userId, UserService users, CourseLibrary lib)
@@ -168,8 +182,11 @@ public static class ApiEndpoints
         return CourseLibrary.CanAccess(course, await users.ScopeAsync(userId)) ? (course, lesson) : null;
     }
 
-    private static CourseSummaryDto Summary(Course c, CourseStats s) =>
-        new(c.Id, c.Title, c.Author, c.LibraryId, c.LessonCount, (int)c.TotalSeconds, s.Completed, s.Percent, s.LastWatched, s.ResumeLesson?.Id, c.CoverUrl);
+    private static CourseSummaryDto Summary(Course c, CourseStats s, IReadOnlyList<string>? tags = null, CourseRating? rating = null) =>
+        new(c.Id, c.Title, c.Author, c.LibraryId, c.LessonCount, (int)c.TotalSeconds, s.Completed, s.Percent, s.LastWatched, s.ResumeLesson?.Id, c.CoverUrl,
+            tags, rating?.Average, rating?.Count ?? 0);
+
+    internal static LessonDto LessonDtoOf(Lesson l, IReadOnlyDictionary<string, LessonProgress> prog) => Lesson(l, prog);
 
     private static LessonDto Lesson(Lesson l, IReadOnlyDictionary<string, LessonProgress> prog)
     {

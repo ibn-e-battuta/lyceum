@@ -42,6 +42,7 @@
         }
         <a href="settings#security">@L["Security"]</a>
         <a href="settings#goals">@L["Goals"]</a>
+        @if (!IsGuest) { <a href="settings#calendar">@L["Calendar"]</a> }
         <a href="settings#backup">@L["Backup"]</a>
         @if (IsAdmin) { <a href="settings#guests">@L["Guest links"]</a> <a href="settings#server-backups">@L["Server backups"]</a> }
     </nav>
@@ -130,6 +131,11 @@
         </div>
         @if (goalMessage is not null) { <p class="tiny @(goalFailed ? "error" : "good")">@goalMessage</p> }
     </section>
+
+    @if (!IsGuest && UserId != 0)
+    {
+        <CalendarFeedPanel UserId="UserId" />
+    }
 
     @if (!IsKid)
     {

@@ -1,0 +1,242 @@
+@* The lesson page's Overview tab: the lesson's own notes, the course, its settings, course.json (admins), guest links and file details. *@
+@inject UserDataService UserData
+@inject GuestService Guests
+@inject CourseLibrary Library
+@inject NavigationManager Nav
+
+<div class="overview">
+    <div class="overview-main">
+        @if (CourseText.LessonNotes(Ctx.Lesson) is { } text)
+        {
+            <h2>@Ctx.Lesson.Title</h2>
+            <div class="md lesson-text" data-askable>@CourseText.Render(text, Course)</div>
+        }
+        <h2>@L["About this course"]</h2>
+        @if (!string.IsNullOrWhiteSpace(Course.Author)) { <div class="muted">@L["By {0}", Course.Author]</div> }
+        @if (!string.IsNullOrWhiteSpace(Course.Description)) { <p class="description">@Course.Description</p> }
+        <div class="facts">
+            <div><strong>@Course.LessonCount</strong><span>@L["lessons"]</span></div>
+            <div><strong>@Course.Sections.Count</strong><span>@L["sections"]</span></div>
+            <div><strong>@(Course.TotalSeconds > 0 ? Format.Long(Course.TotalSeconds) : "—")</strong><span>@L["to watch and read"]</span></div>
+            <div><strong>@Stats.Percent%</strong><span>@L["complete"]</span></div>
+        </div>
+        @if (Stats.Total > 0 && Stats.Completed == Stats.Total)
+        {
+            <a class="certificate-link" href="@($"certificate/{Course.Id}")"><Icon Name="graduation-cap" /> @L["You finished this course — view your certificate"]</a>
+        }
+
+        <h3>@L["Keyboard shortcuts"]</h3>
+        <div class="shortcuts">
+            <span><kbd>Space</kbd>/<kbd>K</kbd> @L["play/pause"]</span>
+            <span><kbd>←</kbd><kbd>→</kbd> 5s</span>
+            <span><kbd>J</kbd><kbd>L</kbd> 10s</span>
+            <span><kbd>&lt;</kbd><kbd>&gt;</kbd> @L["speed ±0.1"]</span>
+            <span><kbd>↑</kbd><kbd>↓</kbd> @L["volume"]</span>
+            <span><kbd>F</kbd> @L["fullscreen"]</span>
+            <span><kbd>M</kbd> @L["mute"]</span>
+            <span><kbd>P</kbd> @L["picture-in-picture"]</span>
+            <span><kbd>B</kbd> @L["bookmark"]</span>
+            <span><kbd>C</kbd> @L["captions"]</span>
+            <span><kbd>N</kbd> @L["next lesson"]</span>
+        </div>
+    </div>
+
+    <div class="overview-side">
+        <div class="panel">
+            <h3>@L["Course settings"]</h3>
+            <label class="field">
+                <span>@L["Skip the first {0} s of every lesson", Meta.SkipIntroSeconds]</span>
+                <input type="range" min="0" max="60" step="1" value="@Meta.SkipIntroSeconds" @onchange="SetSkipIntro" />
+            </label>
+            <label class="toggle"><input type="checkbox" checked="@Meta.Favorite" @onchange="ToggleFavorite" /> @L["Favourite"]</label>
+            <label class="toggle"><input type="checkbox" checked="@Meta.Archived" @onchange="ToggleArchived" /> @L["Archived (hidden from \"All courses\")"]</label>
+            @if (paths.Count > 0)
+            {
+                <div class="row">
+                    <select @bind="pathToAdd">
+                        <option value="0">@L["Add to learning path…"]</option>
+                        @foreach (var p in paths)
+                        {
+                            var inPath = p.Items.Any(i => i.CoursePath == Course.FolderName);
+                            <option value="@p.Id" disabled="@inPath">@p.Name@(inPath ? " ✓" : "")</option>
+                        }
+                    </select>
+                    <button class="btn ghost small" disabled="@(pathToAdd == 0)" @onclick="AddToPath">@L["Add"]</button>
+                </div>
+            }
+            else
+            {
+                <a class="tiny accent" href="paths">@L["Create a learning path"] <Icon Name="arrow-right" Class="trailing" /></a>
+            }
+            <a class="tiny accent" href="@($"course/{Course.Id}")">@L["Tags, collections and reviews"] <Icon Name="arrow-right" Class="trailing" /></a>
+        </div>
+
+        @if (Ctx.IsAdmin)
+        {
+            <div class="panel">
+                <h3>@L["Course details"] <span class="muted tiny">(course.json)</span></h3>
+                @if (manifest is null)
+                {
+                    <button class="btn ghost small" @onclick="EditDetails">@L["Edit title, author, description…"]</button>
+                }
+                else
+                {
+                    <label class="field"><span>@L["Title"]</span><input @bind="manifest.Title" placeholder="@Course.FolderName" /></label>
+                    <label class="field"><span>@L["Author"]</span><input @bind="manifest.Author" /></label>
+                    <label class="field"><span>@L["Description"]</span><textarea rows="4" @bind="manifest.Description"></textarea></label>
+                    <label class="field"><span>@L["Cover image file in the course folder"]</span><input @bind="manifest.Cover" placeholder="cover.jpg" /></label>
+                    <div class="row">
+                        <button class="btn primary small" @onclick="SaveDetails">@L["Save"]</button>
+                        <button class="btn ghost small" @onclick="() => manifest = null">@L["Cancel"]</button>
+                    </div>
+                    @if (manifestError is not null) { <div class="error tiny">@manifestError</div> }
+                }
+            </div>
+        }
+
+        @if (!Ctx.IsGuest && !Ctx.IsKid)
+        {
+            <div class="panel">
+                <h3><Icon Name="link" /> @L["Share with a guest"]</h3>
+                <p class="muted tiny">@L["Anyone with the link can watch this course (nothing else) until it expires — no account needed."]</p>
+                <div class="row">
+                    <input placeholder="@L["Who is it for? e.g. Alex"]" @bind="guestLabel" />
+                    <select @bind="guestDays">
+                        <option value="1">@L["1 day"]</option>
+                        <option value="7">@L["7 days"]</option>
+                        <option value="30">@L["30 days"]</option>
+                        <option value="90">@L["90 days"]</option>
+                    </select>
+                    <button class="btn ghost small" @onclick="CreateGuestLink">@L["Create link"]</button>
+                </div>
+                @if (newGuestUrl is not null)
+                {
+                    <p class="good tiny">@L["Copy this link now — it won't be shown again:"]</p>
+                    <div class="api-key">@newGuestUrl</div>
+                }
+                @foreach (var g in guestLinks)
+                {
+                    <div class="job">
+                        <span class="job-title">@g.Label <span class="muted tiny">· @(g.Expired ? L["expired"] : L["until {0}", g.ExpiresAt.ToLocalTime().ToString("d MMM")]) · @L["{0} visits", g.Visits]</span></span>
+                        <button class="icon-btn" title="@L["Revoke"]" @onclick="() => RevokeGuest(g)"><Icon Name="trash-2" /></button>
+                    </div>
+                }
+            </div>
+        }
+
+        <details class="panel file-info">
+            <summary>@L["File details"]</summary>
+            <div class="muted tiny"><code>@Ctx.Lesson.RelativePath</code> · @(Ctx.Lesson.SizeBytes / 1024 / 1024) MB</div>
+            @if (Media is not null)
+            {
+                <div class="muted tiny">@Media.Container · @(Media.VideoCodec ?? "–")@(Media.Is10Bit ? " 10-bit" : "") · @(Media.AudioCodec ?? "–")@(Media.Width > 0 ? $" · {Media.Width}×{Media.Height}" : "") · @(Variant switch { PlaybackVariant.Remux => L["playing a repackaged copy"], PlaybackVariant.H264 => L["playing a converted copy"], _ => L["playing the original file"] })</div>
+            }
+            <button class="btn ghost small" @onclick="OnReset">@L["Reset course progress"]</button>
+        </details>
+    </div>
+</div>
+
+@code {
+    [CascadingParameter] public LessonContext Ctx { get; set; } = default!;
+    [Parameter, EditorRequired] public CourseStats Stats { get; set; } = default!;
+    [Parameter, EditorRequired] public CourseMeta Meta { get; set; } = default!;
+    [Parameter] public EventCallback<CourseMeta> MetaChanged { get; set; }
+    /// <summary>The skip-intro setting changed: the player needs to know.</summary>
+    [Parameter] public EventCallback<double> OnSkipIntroChanged { get; set; }
+    [Parameter] public EventCallback OnReset { get; set; }
+    /// <summary>course.json was saved: the course needs reloading.</summary>
+    [Parameter] public EventCallback OnDetailsSaved { get; set; }
+    [Parameter] public MediaInfo? Media { get; set; }
+    [Parameter] public PlaybackVariant? Variant { get; set; }
+
+    private Course Course => Ctx.Course;
+    private List<LearningPath> paths = [];
+    private int pathToAdd;
+    private List<GuestLinkInfo> guestLinks = [];
+    private string guestLabel = "";
+    private int guestDays = 7;
+    private string? newGuestUrl;
+    private string? loadedFor;
+    private CourseManifest? manifest;
+    private string? manifestError;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (loadedFor == Course.FolderName) return;
+        loadedFor = Course.FolderName;
+        paths = await UserData.PathsAsync(Ctx.UserId);
+        guestLinks = Ctx.IsGuest || Ctx.IsKid ? [] : await Guests.ListAsync(Ctx.UserId, Ctx.IsAdmin, Course.FolderName);
+        newGuestUrl = null;
+        manifest = null;
+    }
+
+    private async Task Update(Action<CourseMeta> change) => await MetaChanged.InvokeAsync(await UserData.UpdateMetaAsync(Ctx.UserId, Course, change));
+    private Task ToggleFavorite() => Update(m => m.Favorite = !m.Favorite);
+    private Task ToggleArchived() => Update(m => m.Archived = !m.Archived);
+
+    private async Task SetSkipIntro(ChangeEventArgs e)
+    {
+        if (!double.TryParse(e.Value?.ToString(), System.Globalization.CultureInfo.InvariantCulture, out var s)) return;
+        await Update(m => m.SkipIntroSeconds = s);
+        await OnSkipIntroChanged.InvokeAsync(s);
+    }
+
+    private async Task AddToPath()
+    {
+        if (pathToAdd == 0) return;
+        await UserData.AddToPathAsync(Ctx.UserId, pathToAdd, Course);
+        paths = await UserData.PathsAsync(Ctx.UserId);
+        pathToAdd = 0;
+    }
+
+    private void EditDetails()
+    {
+        manifestError = null;
+        manifest = CourseLibrary.ReadManifest(Course.FullPath) ?? new CourseManifest
+        {
+            Title = Course.Title == Path.GetFileName(Course.FullPath) ? null : Course.Title,
+            Author = Course.Author,
+            Description = Course.Description,
+        };
+    }
+
+    private async Task SaveDetails()
+    {
+        if (manifest is null || !Ctx.IsAdmin) return;
+        try
+        {
+            static string? Clean(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+            manifest.Title = Clean(manifest.Title);
+            manifest.Author = Clean(manifest.Author);
+            manifest.Description = Clean(manifest.Description);
+            manifest.Cover = Clean(manifest.Cover);
+            await Library.SaveManifestAsync(Course, manifest);
+            manifest = null;
+            await OnDetailsSaved.InvokeAsync();
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            manifestError = L["Couldn't write course.json. The courses folder is probably mounted read-only; mount it read-write to edit course details here, or add the file yourself."];
+        }
+        catch (Exception ex)
+        {
+            manifestError = ex.Message;
+        }
+    }
+
+    private async Task CreateGuestLink()
+    {
+        if (Ctx.IsGuest || Ctx.IsKid) return;
+        var token = await Guests.CreateAsync(Ctx.UserId, Course, guestLabel, TimeSpan.FromDays(Math.Clamp(guestDays, 1, 365)));
+        newGuestUrl = $"{Nav.BaseUri}guest/{token}";
+        guestLabel = "";
+        guestLinks = await Guests.ListAsync(Ctx.UserId, Ctx.IsAdmin, Course.FolderName);
+    }
+
+    private async Task RevokeGuest(GuestLinkInfo g)
+    {
+        await Guests.RevokeAsync(g.Id, Ctx.UserId, Ctx.IsAdmin);
+        guestLinks = await Guests.ListAsync(Ctx.UserId, Ctx.IsAdmin, Course.FolderName);
+        newGuestUrl = null;
+    }
+}

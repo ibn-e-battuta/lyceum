@@ -1,0 +1,134 @@
+@* The course outline next to the player: sections (grouped by top folder), lessons, progress, and saving the course offline. *@
+
+<aside class="curriculum">
+    <div class="curriculum-head">
+        <h2>@L["Course content"]</h2>
+        <span class="muted tiny">@L["{0} lessons", Course.LessonCount]@(Course.TotalSeconds > 0 ? $" · {Format.Long(Course.TotalSeconds)}" : "")</span>
+    </div>
+    @foreach (var (section, si) in Course.Sections.Select((s, i) => (s, i)))
+    {
+        var open = openSections.Contains(si);
+        var done = section.Lessons.Count(IsDone);
+        var top = TopFolder(section);
+        var groupMembers = GroupIndexes(top);
+        var grouped = groupMembers.Count > 1;
+        @if (grouped && groupMembers[0] == si)
+        {
+            // Header for a top-level folder with nested chapters, e.g. "Part One".
+            var members = groupMembers.Select(i => Course.Sections[i]).ToList();
+            var groupOpen = groupMembers.Any(openSections.Contains);
+            <button class="group-head @(groupOpen ? "open" : "")" @onclick="() => ToggleGroup(groupMembers)">
+                <div>
+                    <div class="group-title">@top</div>
+                    <div class="muted tiny">@members.Sum(m => m.Lessons.Count(IsDone)) / @members.Sum(m => m.Lessons.Count)@(members.Sum(m => m.TotalSeconds) is > 0 and var secs ? $" · {Format.Long(secs)}" : "") · @L["{0} parts", members.Count]</div>
+                </div>
+                <Icon Name="chevron-down" Class="chev" />
+            </button>
+        }
+        <div class="section @(open ? "open" : "") @(grouped ? "nested" : "")">
+            <button class="section-head" @onclick="() => ToggleSection(si)">
+                <div>
+                    <div class="section-title">@(grouped ? RelativeTitle(section, top) : Format.SectionTitle(L, section.FullTitle))</div>
+                    <div class="muted tiny">@done / @section.Lessons.Count@(section.TotalSeconds > 0 ? $" · {Format.Long(section.TotalSeconds)}" : "")</div>
+                </div>
+                <Icon Name="chevron-down" Class="chev" />
+            </button>
+            @if (open)
+            {
+                <ul>
+                    @foreach (var l in section.Lessons)
+                    {
+                        var p = Progress.GetValueOrDefault(l.RelativePath);
+                        var partial = p is { Completed: false, PositionSeconds: > 0, DurationSeconds: > 0 } ? p.PositionSeconds / p.DurationSeconds * 100 : 0;
+                        var marks = Notes.Count(n => n.LessonPath == l.RelativePath);
+                        var queued = Queued.Contains(l.RelativePath);
+                        <li class="@(l.Id == Ctx.Lesson.Id ? "current" : "")" id="@($"l-{l.Id}")">
+                            <button class="check @(IsDone(l) ? "on" : "")" title="@(IsDone(l) ? L["Mark as not complete"] : L["Mark as complete"])"
+                                    @onclick="() => OnToggleComplete.InvokeAsync(l)">@if (IsDone(l)) { <Icon Name="check" /> }</button>
+                            <a href="@($"course/{Course.Id}/{l.Id}")">
+                                <span class="l-title">@(number.GetValueOrDefault(l.Id)). @l.Title</span>
+                                <span class="l-meta muted tiny">
+                                    <span><Icon Name="@(l.Kind == LessonKind.Video ? "play" : "file-text")" /> @(l.Kind == LessonKind.Video ? Format.Clock(l.DurationSeconds) : l.DurationSeconds is > 0 ? L["Reading · {0}", Format.Long(l.DurationSeconds.Value)] : L["Reading"])</span>
+                                    @if (marks > 0) { <span title="@L["Notes and bookmarks"]">· <Icon Name="pencil" /> @marks</span> }
+                                    @if (l.Attachments.Count > 0) { <span title="@L["Attachments"]">· <Icon Name="paperclip" /> @l.Attachments.Count</span> }
+                                    @if (queued) { <span title="@L["In your queue"]">· <Icon Name="list-plus" /></span> }
+                                </span>
+                                @if (partial > 0)
+                                {
+                                    <span class="l-bar"><span style="width:@(partial)%"></span></span>
+                                }
+                            </a>
+                            @if (!Ctx.IsGuest)
+                            {
+                                <button class="icon-btn queue-btn @(queued ? "on" : "")" title="@(queued ? L["Remove from your queue"] : L["Watch later: add to your queue"])"
+                                        @onclick="() => OnToggleQueue.InvokeAsync(l)"><Icon Name="@(queued ? "list-checks" : "list-plus")" /></button>
+                            }
+                        </li>
+                    }
+                </ul>
+            }
+        </div>
+    }
+    @if (CanSaveOffline)
+    {
+        <div class="curriculum-foot">
+            <button class="btn ghost small" @onclick="OnSaveCourseOffline" disabled="@(CourseOffline is not null)">
+                @if (CourseOffline is { } co) { @L["Saving course… {0}", co] } else { <Icon Name="download" /> @L["Save whole course offline"] }
+            </button>
+        </div>
+    }
+</aside>
+
+@code {
+    [CascadingParameter] public LessonContext Ctx { get; set; } = default!;
+    [Parameter, EditorRequired] public IReadOnlyDictionary<string, LessonProgress> Progress { get; set; } = default!;
+    [Parameter, EditorRequired] public IReadOnlyList<Note> Notes { get; set; } = default!;
+    /// <summary>Lesson paths in this person's watch-later queue.</summary>
+    [Parameter] public IReadOnlySet<string> Queued { get; set; } = new HashSet<string>();
+    [Parameter] public bool CanSaveOffline { get; set; }
+    /// <summary>Progress text while the whole course is being saved offline; null otherwise.</summary>
+    [Parameter] public string? CourseOffline { get; set; }
+    [Parameter] public EventCallback<Lesson> OnToggleComplete { get; set; }
+    [Parameter] public EventCallback<Lesson> OnToggleQueue { get; set; }
+    [Parameter] public EventCallback OnSaveCourseOffline { get; set; }
+
+    private Course Course => Ctx.Course;
+    private readonly HashSet<int> openSections = [];
+    private string? openedFor;
+    private Dictionary<string, int> number = [];
+
+    protected override void OnParametersSet()
+    {
+        if (number.Count != Ctx.Lessons.Count || !number.ContainsKey(Ctx.Lesson.Id))
+            number = Ctx.Lessons.Select((l, i) => (l.Id, i + 1)).ToDictionary(x => x.Id, x => x.Item2);
+        // Open the section of the lesson you're on (others stay as you left them).
+        if (openedFor == Ctx.Lesson.Id) return;
+        openedFor = Ctx.Lesson.Id;
+        var i = Course.Sections.ToList().FindIndex(s => s.Lessons.Contains(Ctx.Lesson));
+        if (i >= 0) openSections.Add(i);
+    }
+
+    private bool IsDone(Lesson l) => Progress.TryGetValue(l.RelativePath, out var p) && p.Completed;
+
+    private void ToggleSection(int i)
+    {
+        if (!openSections.Remove(i)) openSections.Add(i);
+    }
+
+    /// <summary>First folder of a section's path ("Part One" for Part One / Basics).</summary>
+    private static string TopFolder(Section s) => s.FullTitle.Split(" / ")[0];
+
+    /// <summary>Indexes of the sections under the same top-level folder (only folder sections are grouped).</summary>
+    private List<int> GroupIndexes(string top) =>
+        Course.Sections.Select((s, i) => (s, i)).Where(x => (x.s.Group is not null || Course.Sections.Any(o => o.Group?.Split(" / ")[0] == x.s.Title)) && TopFolder(x.s) == top)
+            .Select(x => x.i).ToList();
+
+    /// <summary>Section name inside its group: "Basics" for "Part One / Basics"; the folder's own lessons are "Main Lessons".</summary>
+    private string RelativeTitle(Section s, string top) => s.FullTitle == top ? L["Main Lessons"] : s.FullTitle[(top.Length + 3)..];
+
+    private void ToggleGroup(List<int> members)
+    {
+        if (members.Any(openSections.Contains)) foreach (var i in members) openSections.Remove(i);
+        else foreach (var i in members) openSections.Add(i);
+    }
+}

@@ -1,0 +1,26 @@
+@* A course's tags as small links to the courses list filtered by that tag. *@
+
+@if (Tags.Count > 0)
+{
+    <span class="tags">
+        @foreach (var t in Tags.Take(Max))
+        {
+            @if (Links)
+            {
+                <a class="tag" href="@($"courses?tag={Uri.EscapeDataString(t)}")"><Icon Name="tag" /> @t</a>
+            }
+            else
+            {
+                <span class="tag">@t</span>
+            }
+        }
+        @if (Tags.Count > Max) { <span class="muted tiny">+@(Tags.Count - Max)</span> }
+    </span>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<string> Tags { get; set; } = [];
+    [Parameter] public int Max { get; set; } = 20;
+    /// <summary>Off inside another link (a course card), where a link can't go.</summary>
+    [Parameter] public bool Links { get; set; } = true;
+}

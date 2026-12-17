@@ -1,0 +1,50 @@
+@page "/achievements"
+@inherits AppPage
+@inject AchievementService Achievements
+
+<PageTitle>@L["Badges"] · Lyceum</PageTitle>
+
+<TopNav />
+
+<main class="home narrow">
+    <PageHeader Title="@L["Badges"]">
+        <Subtitle>@L["{0} of {1} earned", list.Count(a => a.Unlocked), list.Count]</Subtitle>
+        <Description>@L["Milestones for finishing lessons and courses, studying regularly and using your study tools. They're worked out from what you've already done."]</Description>
+    </PageHeader>
+
+    @foreach (var group in list.GroupBy(a => a.Def.Group))
+    {
+        <h2 class="row-title">@L[group.Key]</h2>
+        <div class="badges">
+            @foreach (var a in group)
+            {
+                <div class="badge @(a.Unlocked ? "earned" : "")" title="@(a.Unlocked ? L["Earned {0}", a.UnlockedAt!.Value.ToLocalTime().ToString("d MMM yyyy")] : L["{0}% of the way", (int)a.Percent])">
+                    <span class="badge-icon"><Icon Name="@a.Def.Icon" /></span>
+                    <div class="badge-body">
+                        <strong>@L[a.Def.Title]</strong>
+                        <div class="muted tiny">@L[a.Def.Description, a.Def.ShownTarget]</div>
+                        @if (a.Unlocked)
+                        {
+                            <div class="tiny good with-icon"><Icon Name="circle-check" /> @a.UnlockedAt!.Value.ToLocalTime().ToString("d MMM yyyy")</div>
+                        }
+                        else
+                        {
+                            <div class="bar"><span style="width:@((int)a.Percent)%"></span></div>
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+    }
+</main>
+
+@code {
+    private List<AchievementStatus> list = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        await EnsureUserAsync();
+        if (SendGuestToCourse()) return;
+        list = await Achievements.EvaluateAsync(UserId);
+    }
+}

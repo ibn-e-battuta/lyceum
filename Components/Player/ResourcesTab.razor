@@ -1,0 +1,81 @@
+@* Files that belong to the lesson and its section, and the course's code folders. *@
+
+@{
+    var lesson = Ctx.Lesson;
+    var sectionFiles = Ctx.CurrentSection?.Files ?? [];
+}
+@if (Ctx.Course.Resources.Count == 0 && lesson.Attachments.Count == 0 && sectionFiles.Count == 0)
+{
+    <p class="muted">@L["This lesson has no attachments, and the course has no extra folders."]</p>
+}
+else
+{
+    @if (lesson.Attachments.Count > 0)
+    {
+        <h3 class="res-head">@L["This lesson"]</h3>
+        @AttachmentList(lesson.Attachments)
+    }
+    @if (sectionFiles.Count > 0)
+    {
+        <h3 class="res-head">@L["This section"]</h3>
+        @AttachmentList(sectionFiles)
+    }
+    @if (Ctx.Course.Resources.Count > 0)
+    {
+        <h3 class="res-head">@L["Course folders"]</h3>
+        @if (openError is not null) { <p class="error tiny">@openError</p> }
+        <ul class="resources">
+            @foreach (var r in Ctx.Course.Resources)
+            {
+                <li>
+                    <div>
+                        <div class="r-name with-icon"><Icon Name="folder" /> @r.Name</div>
+                        <div class="muted tiny">@r.RelativePath</div>
+                    </div>
+                    <div class="row">
+                        <a class="btn ghost small" href="@($"code/{r.Id}")">@L["Browse code"]</a>
+                        <a class="btn ghost small" href="@($"code/{r.Id}/zip")" download><Icon Name="download" /> Zip</a>
+                        @if (OperatingSystem.IsMacOS() && Ctx.IsAdmin)
+                        {
+                            <button class="btn ghost small" @onclick='() => Open("vscode", r)'>VS Code</button>
+                            <button class="btn ghost small" @onclick='() => Open("rider", r)'>Rider</button>
+                            <button class="btn ghost small" @onclick='() => Open("finder", r)'>Finder</button>
+                        }
+                    </div>
+                </li>
+            }
+        </ul>
+    }
+}
+
+@code {
+    [CascadingParameter] public LessonContext Ctx { get; set; } = default!;
+
+    private string? openError;
+
+    private async Task Open(string with, ResourceFolder r) => openError = await Ctx.OpenWith(with, r);
+
+    private static string AttIcon(string ext) => ext switch
+    {
+        "pdf" or "doc" or "docx" or "md" or "txt" => "file-text",
+        "zip" or "7z" or "rar" => "file-archive",
+        "ppt" or "pptx" or "key" => "chart-column",
+        "png" or "jpg" or "jpeg" or "svg" or "gif" => "image",
+        _ => "paperclip",
+    };
+
+    private static RenderFragment AttachmentList(IReadOnlyList<Attachment> files) => __builder =>
+    {
+        <ul class="attachments">
+            @foreach (var a in files)
+            {
+                <li>
+                    <span class="att-icon"><Icon Name="@AttIcon(a.Extension)" /></span>
+                    <a href="@a.Url" target="@(a.OpensInBrowser ? "_blank" : null)">@a.Name</a>
+                    <span class="muted tiny">@Format.Bytes(a.SizeBytes)</span>
+                    <a class="tiny accent" href="@($"{a.Url}?download=true")" download title="Download"><Icon Name="download" /></a>
+                </li>
+            }
+        </ul>
+    };
+}

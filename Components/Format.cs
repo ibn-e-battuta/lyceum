@@ -19,6 +19,9 @@ public static class Format
         return $"{Math.Max(1, (int)Math.Round(t.TotalMinutes))}min";
     }
 
+    /// <summary>Text cut to <paramref name="max"/> characters, with an ellipsis when it was longer.</summary>
+    public static string Clip(string text, int max) => text.Length > max ? text[..max] + "…" : text;
+
     public static string Bytes(long bytes)
     {
         string[] units = ["B", "KB", "MB", "GB", "TB"];

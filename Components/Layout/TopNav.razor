@@ -20,6 +20,12 @@
         }
     </AuthorizeView>
     @ChildContent
+    <AuthorizeView>
+        @if (!context.User.IsGuest())
+        {
+            <a class="icon-btn" href="search" title="@L["Search everything"]"><Icon Name="search" /></a>
+        }
+    </AuthorizeView>
     <button class="icon-btn theme-btn" title="@L["Theme: {0}", L[ThemeLabel]]" @onclick="CycleTheme"><Icon Name="@ThemeIcon" /></button>
     <AuthorizeView>
         @if (!context.User.IsGuest())
@@ -33,6 +39,8 @@
                 </summary>
                 <div class="menu">
                     <a href="stats" class="@(IsActive("/stats") ? "active" : "")"><Icon Name="chart-column" /> @L["Stats"]</a>
+                    <a href="achievements" class="@(IsActive("/achievements") ? "active" : "")"><Icon Name="award" /> @L["Badges"]</a>
+                    <a href="collections" class="@(IsActive("/collections") ? "active" : "")"><Icon Name="library" /> @L["Collections"]</a>
                     <a href="offline.html" target="_top" title="@L["Lessons saved on this device"]"><Icon Name="download" /> @L["Downloads"]</a>
                     <a href="settings" class="@(IsActive("/settings") ? "active" : "")"><Icon Name="settings" /> @L["Settings"]</a>
                     @if (context.User.IsAdmin())
@@ -51,7 +59,7 @@
 
     private static readonly (string Href, string Label)[] Links =
     [
-        ("/", "Home"), ("/courses", "My courses"), ("/paths", "Paths"), ("/review", "Review"), ("/notes", "My study"),
+        ("/", "Home"), ("/courses", "My courses"), ("/paths", "Paths"), ("/queue", "Queue"), ("/review", "Review"), ("/notes", "My study"),
     ];
 
     private string theme = "system";

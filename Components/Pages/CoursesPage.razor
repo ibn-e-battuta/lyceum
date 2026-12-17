@@ -4,6 +4,10 @@
 @inject CourseLibrary Library
 @inject ProgressService ProgressService
 @inject UserDataService UserData
+@inject TagService Tags
+@inject CollectionService Collections
+@inject CourseReviewService Reviews
+@inject NavigationManager Nav
 
 <PageTitle>@L["My courses"] · Lyceum</PageTitle>
 
@@ -40,6 +44,13 @@
                 }
             </div>
             <div class="toolbar-right">
+                @if (collections.Count > 0)
+                {
+                    <select class="library-select" value="@(Collection ?? 0)" @onchange="e => SetFilter(tag: Tag, collection: int.TryParse(e.Value?.ToString(), out var id) && id > 0 ? id : null)" aria-label="@L["Collection"]">
+                        <option value="0">@L["All collections"]</option>
+                        @foreach (var c in collections) { <option value="@c.Id">@c.Name@(c.Mine ? "" : $" ({c.Owner})")</option> }
+                    </select>
+                }
                 @if (VisibleLibraries.Count > 1)
                 {
                     <select class="library-select" @bind="libraryFilter">
@@ -56,6 +67,26 @@
             </div>
         </div>
 
+        @if (tagCounts.Count > 0)
+        {
+            <div class="chips tag-filter">
+                <span class="muted tiny with-icon"><Icon Name="tag" /> @L["Tags"]</span>
+                @foreach (var t in tagCounts.Take(showAllTags ? tagCounts.Count : 12))
+                {
+                    var on = string.Equals(Tag, t.Tag, StringComparison.OrdinalIgnoreCase);
+                    <button class="chip small @(on ? "active" : "")" @onclick="() => SetFilter(tag: on ? null : t.Tag, collection: Collection)">@t.Tag <span class="muted">@t.Courses</span></button>
+                }
+                @if (tagCounts.Count > 12)
+                {
+                    <button class="btn ghost small" @onclick="() => showAllTags = !showAllTags">@(showAllTags ? L["Fewer"] : L["All {0} tags", tagCounts.Count])</button>
+                }
+            </div>
+        }
+        @if (SelectedCollection is { } sc)
+        {
+            <p class="muted tiny with-icon"><Icon Name="library" /> @sc.Name@(sc.Description is { } d ? $" — {d}" : "") <a class="accent" href="collections">@L["Manage collections"]</a></p>
+        }
+
         var shown = Sorted(Filtered(filter)).ToList();
         @if (shown.Count == 0)
         {
@@ -66,7 +97,8 @@
             <div class="grid">
                 @foreach (var c in shown)
                 {
-                    <CourseCard @key="c.Id" Course="c" Stats="@stats.GetValueOrDefault(c.Id)" Favorite="@MetaOf(c).Favorite" OnToggleFavorite="() => ToggleFavorite(c)" />
+                    <CourseCard @key="c.Id" Course="c" Stats="@stats.GetValueOrDefault(c.Id)" Favorite="@MetaOf(c).Favorite" OnToggleFavorite="() => ToggleFavorite(c)"
+                                Rating="@ratings.GetValueOrDefault(c.FolderName)" Tags="@tags.GetValueOrDefault(c.Id)" />
                 }
             </div>
         }
@@ -75,7 +107,27 @@
 
 @code {
     private static readonly string[] Filters = ["All", "In progress", "Not started", "Completed", "Favourites", "Archived"];
-    private static readonly string[] Sorts = ["Recently watched", "Title", "Progress", "Longest", "Shortest"];
+    private static readonly string[] Sorts = ["Recently watched", "Title", "Progress", "Rating", "Longest", "Shortest"];
+
+    /// <summary>Only courses with this tag (?tag=rust).</summary>
+    [SupplyParameterFromQuery(Name = "tag")] public string? Tag { get; set; }
+    /// <summary>Only courses in this collection (?collection=3).</summary>
+    [SupplyParameterFromQuery(Name = "collection")] public int? Collection { get; set; }
+
+    private Dictionary<string, IReadOnlyList<string>> tags = [];
+    private List<TagCount> tagCounts = [];
+    private bool showAllTags;
+    private List<CollectionView> collections = [];
+    private Dictionary<string, CourseRating> ratings = [];
+    private CollectionView? SelectedCollection => Collection is { } id ? collections.FirstOrDefault(c => c.Id == id) : null;
+
+    private void SetFilter(string? tag, int? collection)
+    {
+        var query = new List<string>();
+        if (tag is not null) query.Add("tag=" + Uri.EscapeDataString(tag));
+        if (collection is not null) query.Add("collection=" + collection);
+        Nav.NavigateTo("courses" + (query.Count > 0 ? "?" + string.Join("&", query) : ""));
+    }
 
     private Dictionary<string, CourseStats> stats = [];
     private Dictionary<string, CourseMeta> meta = [];
@@ -94,7 +146,10 @@
         var q = query.Trim();
         return AllCourses
             .Where(c => libraryFilter == 0 || c.LibraryId == libraryFilter)
-            .Where(c => q.Length == 0 || c.Title.Contains(q, StringComparison.OrdinalIgnoreCase) || (c.Author?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false))
+            .Where(c => Tag is null || tags.GetValueOrDefault(c.Id)?.Contains(Tag, StringComparer.OrdinalIgnoreCase) == true)
+            .Where(c => Collection is null || SelectedCollection?.CoursePaths.Contains(c.FolderName) == true)
+            .Where(c => q.Length == 0 || c.Title.Contains(q, StringComparison.OrdinalIgnoreCase) || (c.Author?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false)
+                || tags.GetValueOrDefault(c.Id)?.Any(t => t.Contains(q, StringComparison.OrdinalIgnoreCase)) == true)
             .Where(c =>
             {
                 var s = stats.GetValueOrDefault(c.Id);
@@ -120,6 +175,8 @@
         {
             "Title" => byFav.ThenBy(c => c.Title, StringComparer.OrdinalIgnoreCase),
             "Progress" => byFav.ThenByDescending(c => stats.GetValueOrDefault(c.Id)?.Percent ?? -1).ThenBy(c => c.Title),
+            "Rating" => byFav.ThenByDescending(c => ratings.GetValueOrDefault(c.FolderName)?.Average ?? 0)
+                .ThenByDescending(c => ratings.GetValueOrDefault(c.FolderName)?.Count ?? 0).ThenBy(c => c.Title),
             "Longest" => byFav.ThenByDescending(c => c.TotalSeconds),
             "Shortest" => byFav.ThenBy(c => c.TotalSeconds),
             _ => byFav.ThenByDescending(c => stats.GetValueOrDefault(c.Id)?.LastWatched ?? DateTime.MinValue).ThenBy(c => c.Title),
@@ -131,6 +188,7 @@
         await EnsureUserAsync();
         if (SendGuestToCourse()) return;
         Library.Changed += OnLibraryChanged;
+        Tags.Changed += OnLibraryChanged;
         await LoadAsync();
     }
 
@@ -138,10 +196,18 @@
     {
         stats = await ProgressService.StatsAsync(UserId, AllCourses);
         meta = await UserData.AllMetaAsync(UserId);
+        tags = await Tags.TagsOfAsync(AllCourses);
+        tagCounts = await Tags.CountsAsync(AllCourses);
+        collections = await Collections.ListAsync(UserId);
+        ratings = await Reviews.RatingsAsync();
     }
 
     private void OnLibraryChanged() => InvokeAsync(async () => { await LoadAsync(); StateHasChanged(); });
-    public void Dispose() => Library.Changed -= OnLibraryChanged;
+    public void Dispose()
+    {
+        Library.Changed -= OnLibraryChanged;
+        Tags.Changed -= OnLibraryChanged;
+    }
 
     private async Task Rescan()
     {

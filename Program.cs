@@ -61,6 +61,13 @@ builder.Services.AddSingleton<BackupService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<BackupService>());
 builder.Services.AddSingleton<ReminderService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ReminderService>());
+builder.Services.AddSingleton<TagService>();
+builder.Services.AddSingleton<CollectionService>();
+builder.Services.AddSingleton<CourseReviewService>();
+builder.Services.AddSingleton<QueueService>();
+builder.Services.AddSingleton<AchievementService>();
+builder.Services.AddSingleton<SearchService>();
+builder.Services.AddSingleton<CalendarService>();
 builder.Services.AddSingleton<NotificationService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<NotificationService>());
 builder.Services.AddHttpClient();
@@ -203,7 +210,16 @@ await library.RescanAsync();
 library.StartWatching();
 
 var presence = app.Services.GetRequiredService<PresenceService>();
-app.Services.GetRequiredService<ProgressService>().Watched += (userId, course, lesson) => presence.Track(userId, course, lesson);
+var progressService = app.Services.GetRequiredService<ProgressService>();
+progressService.Watched += (userId, course, lesson) => presence.Track(userId, course, lesson);
+// A finished lesson leaves the watch-later queue, and may earn a badge.
+var queue = app.Services.GetRequiredService<QueueService>();
+var achievements = app.Services.GetRequiredService<AchievementService>();
+progressService.LessonCompleted += (userId, course, lesson) =>
+{
+    _ = queue.RemoveAsync(userId, lesson.RelativePath);
+    achievements.CheckSoon(userId);
+};
 app.Services.GetRequiredService<NotificationService>().Subscribe(
     library, app.Services.GetRequiredService<ActivityService>(), app.Services.GetRequiredService<TranscriptService>());
 
@@ -292,6 +308,16 @@ if (metricsEnabled)
 app.MapGet("/api/admin/backups/{name}", (string name, BackupService backups) =>
     backups.PathOf(name) is { } p ? TypedResults.PhysicalFile(p, "application/zip", name) : Results.NotFound())
     .RequireAuthorization("Admin");
+
+// Calendar feed: calendar apps can't sign in, so the address carries a secret (Settings → Calendar feed).
+app.MapGet("/calendar/{token}.ics", async (string token, HttpContext ctx, CalendarService calendar, AppSettingsService settings) =>
+{
+    if (await calendar.UserForTokenAsync(token) is not { } userId) return Results.NotFound();
+    var publicUrl = (await settings.GetAsync<ServerSettings>()).PublicUrl?.TrimEnd('/');
+    var baseUrl = publicUrl is { Length: > 0 } ? publicUrl + "/" : $"{ctx.Request.Scheme}://{ctx.Request.Host}{AppPaths.Base}/";
+    ctx.Response.Headers.CacheControl = "private, max-age=900";
+    return Results.Text(await calendar.BuildAsync(userId, baseUrl), "text/calendar; charset=utf-8", Encoding.UTF8);
+}).AllowAnonymous();
 
 app.MapGet("/health", (CourseLibrary lib) => Results.Ok(new { status = "ok", courses = lib.Courses.Count, lastScan = lib.LastScan }))
     .AllowAnonymous();

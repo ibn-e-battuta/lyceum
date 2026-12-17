@@ -426,6 +426,7 @@ public sealed partial class CourseLibrary(
             LibraryId = lib.Id,
             TotalBytes = bytes,
             CoverVersion = coverVersion,
+            ManifestTags = TagService.Clean(manifest?.Tags ?? []),
         };
     }
 

@@ -48,6 +48,10 @@ public class AppUser
     public bool IsGuest { get; set; }
     public string? GuestCourse { get; set; }
     public DateTime? GuestExpiresAt { get; set; }
+
+    // ---- calendar feed ----
+    /// <summary>SHA-256 of the secret in this person's calendar (iCal) feed address; null when they have none.</summary>
+    public string? CalendarTokenHash { get; set; }
 }
 
 /// <summary>A folder of courses. Library #1 is the one from configuration (Lyceum:CoursesRoot).</summary>
@@ -275,6 +279,65 @@ public class TranscriptSource
     public long FileTicks { get; set; }
 }
 
+/// <summary>A household-wide label on a course ("Rust", "Beginner"), added by an admin. Tags in course.json come on top.</summary>
+public class CourseTag
+{
+    public int Id { get; set; }
+    public string CoursePath { get; set; } = "";
+    public string Tag { get; set; } = "";
+    public DateTime CreatedAt { get; set; }
+}
+
+/// <summary>A named set of courses, like a playlist of courses. Private unless shared with the household.</summary>
+public class CourseCollection
+{
+    public int Id { get; set; }
+    public int UserId { get; set; }
+    public string Name { get; set; } = "";
+    public string? Description { get; set; }
+    public bool Shared { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public List<CourseCollectionItem> Items { get; set; } = [];
+}
+
+public class CourseCollectionItem
+{
+    public int Id { get; set; }
+    public int CollectionId { get; set; }
+    public string CoursePath { get; set; } = "";
+    public DateTime AddedAt { get; set; }
+}
+
+/// <summary>Someone's rating (1–5 stars) and optional review of a course, visible to everyone who can open the course.</summary>
+public class CourseReview
+{
+    public int UserId { get; set; }
+    public string CoursePath { get; set; } = "";
+    public int Stars { get; set; }
+    public string? Text { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public DateTime UpdatedAt { get; set; }
+}
+
+/// <summary>A lesson in someone's watch-later queue, in the order they want to watch.</summary>
+public class QueueItem
+{
+    public int Id { get; set; }
+    public int UserId { get; set; }
+    public string CoursePath { get; set; } = "";
+    public string LessonPath { get; set; } = "";
+    public int Order { get; set; }
+    public DateTime AddedAt { get; set; }
+}
+
+/// <summary>A badge someone has earned, and when (see AchievementService for the list).</summary>
+public class UserAchievement
+{
+    public int UserId { get; set; }
+    public string Key { get; set; } = "";
+    public DateTime UnlockedAt { get; set; }
+}
+
 public class ProgressDb(DbContextOptions<ProgressDb> options) : DbContext(options)
 {
     public DbSet<AppUser> Users => Set<AppUser>();
@@ -297,6 +360,12 @@ public class ProgressDb(DbContextOptions<ProgressDb> options) : DbContext(option
     public DbSet<ReviewCard> ReviewCards => Set<ReviewCard>();
     public DbSet<PassageEmbedding> Embeddings => Set<PassageEmbedding>();
     public DbSet<AskEntry> Questions => Set<AskEntry>();
+    public DbSet<CourseTag> Tags => Set<CourseTag>();
+    public DbSet<CourseCollection> Collections => Set<CourseCollection>();
+    public DbSet<CourseCollectionItem> CollectionItems => Set<CourseCollectionItem>();
+    public DbSet<CourseReview> CourseReviews => Set<CourseReview>();
+    public DbSet<QueueItem> Queue => Set<QueueItem>();
+    public DbSet<UserAchievement> Achievements => Set<UserAchievement>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -357,6 +426,40 @@ public class ProgressDb(DbContextOptions<ProgressDb> options) : DbContext(option
             e.HasIndex(q => new { q.UserId, q.CoursePath });
             e.HasIndex(q => new { q.CoursePath, q.Shared });
         });
+        b.Entity<CourseTag>(e =>
+        {
+            e.Property(t => t.Tag).UseCollation("NOCASE");
+            e.HasIndex(t => new { t.CoursePath, t.Tag }).IsUnique();
+            e.HasIndex(t => t.Tag);
+        });
+        b.Entity<CourseCollection>(e =>
+        {
+            e.ToTable("Collections");
+            e.HasIndex(c => c.UserId);
+            e.HasMany(c => c.Items).WithOne().HasForeignKey(i => i.CollectionId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<CourseCollectionItem>(e =>
+        {
+            e.ToTable("CollectionItems");
+            e.HasIndex(i => new { i.CollectionId, i.CoursePath }).IsUnique();
+        });
+        b.Entity<CourseReview>(e =>
+        {
+            e.HasKey(r => new { r.UserId, r.CoursePath });
+            e.HasIndex(r => r.CoursePath);
+        });
+        b.Entity<QueueItem>(e =>
+        {
+            e.ToTable("Queue");
+            e.HasIndex(q => new { q.UserId, q.LessonPath }).IsUnique();
+            e.HasIndex(q => new { q.UserId, q.Order });
+        });
+        b.Entity<UserAchievement>(e =>
+        {
+            e.ToTable("Achievements");
+            e.HasKey(a => new { a.UserId, a.Key });
+        });
+        b.Entity<AppUser>().HasIndex(u => u.CalendarTokenHash);
     }
 }
 

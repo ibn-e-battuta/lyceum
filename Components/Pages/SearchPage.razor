@@ -1,0 +1,264 @@
+@page "/search"
+@inherits AppPage
+@inject SearchService Search
+@inject CourseLibrary Library
+@inject TagService Tags
+@inject NavigationManager Nav
+
+<PageTitle>@(string.IsNullOrWhiteSpace(Q) ? L["Search"] : $"{Q} · {L["Search"]}") · Lyceum</PageTitle>
+
+<TopNav>
+    <form class="search-form" @onsubmit="Submit" @onsubmit:preventDefault>
+        <input class="search" type="search" autofocus placeholder="@L["Search everything…"]" @bind="text" @bind:event="oninput" @bind:after="Typed" />
+    </form>
+</TopNav>
+
+<main class="home">
+    <PageHeader Title="@(string.IsNullOrWhiteSpace(Q) ? L["Search"] : L["Results for “{0}”", Q])">
+        <Subtitle>@(results.Total > 0 ? (results.Total == 1 ? L["1 result"] : L["{0} results", results.Total]) : "")</Subtitle>
+    </PageHeader>
+
+    <div class="library-toolbar search-filters">
+        <div class="chips">
+            @foreach (var (kind, label, icon) in KindChips)
+            {
+                var on = kinds.HasFlag(kind) && kinds != SearchKinds.All;
+                <button class="chip @(on ? "active" : "")" @onclick="() => ToggleKind(kind)"><Icon Name="@icon" /> @L[label] <span class="muted">@Count(kind)</span></button>
+            }
+        </div>
+        <div class="toolbar-right">
+            @if (VisibleLibraries.Count > 1)
+            {
+                <select class="library-select" value="@(Library_ ?? 0)" @onchange="e => Go(library: int.TryParse(e.Value?.ToString(), out var v) && v > 0 ? v : null)" aria-label="@L["Library"]">
+                    <option value="0">@L["All libraries"]</option>
+                    @foreach (var l in VisibleLibraries) { <option value="@l.Id">@l.Name</option> }
+                </select>
+            }
+            @if (tagCounts.Count > 0)
+            {
+                <select class="library-select" value="@(Tag ?? "")" @onchange="e => Go(tag: e.Value?.ToString() is { Length: > 0 } v ? v : null)" aria-label="@L["Tag"]">
+                    <option value="">@L["All tags"]</option>
+                    @foreach (var t in tagCounts) { <option value="@t.Tag">@t.Tag (@t.Courses)</option> }
+                </select>
+            }
+            <select class="library-select" value="@(CourseId ?? "")" @onchange="e => Go(course: e.Value?.ToString() is { Length: > 0 } v ? v : null)" aria-label="@L["Course"]">
+                <option value="">@L["All courses"]</option>
+                @foreach (var c in Library.CoursesFor(Access).OrderBy(c => c.Title, StringComparer.OrdinalIgnoreCase)) { <option value="@c.Id">@c.Title</option> }
+            </select>
+        </div>
+    </div>
+
+    @if (string.IsNullOrWhiteSpace(Q))
+    {
+        <p class="muted">@L["Search course titles, authors, descriptions and tags, lesson titles, what's said in videos, the text of reading lessons, and your own notes. Every word you type must match."]</p>
+    }
+    else if (searching && results.Total == 0)
+    {
+        <div class="spinner"></div>
+    }
+    else if (results.Total == 0)
+    {
+        <p class="muted">@L["Nothing matches."]@(Q.Length < SearchService.MinTextLength ? " " + L["Type at least 3 letters to search inside lessons and notes."] : "")</p>
+    }
+    else
+    {
+        @if (results.Courses.Count > 0)
+        {
+            <h2 class="row-title with-icon"><Icon Name="graduation-cap" /> @L["Courses"]</h2>
+            <ul class="lesson-results">
+                @foreach (var c in results.Courses)
+                {
+                    <li>
+                        <a href="@($"course/{c.Id}")">
+                            <span class="lthumb" style="background-image:url('@c.CoverUrl'), @Format.Gradient(c.Title)"></span>
+                            <span class="t">@Highlight(c.Title)<span class="muted tiny block">@c.Author@(c.Author is null ? "" : " · ")@(c.LessonCount == 1 ? L["1 lesson"] : L["{0} lessons", c.LessonCount])</span></span>
+                        </a>
+                    </li>
+                }
+            </ul>
+        }
+        @if (results.Lessons.Count > 0)
+        {
+            <h2 class="row-title with-icon"><Icon Name="play" /> @L["Lessons"]</h2>
+            <ul class="lesson-results">
+                @foreach (var h in results.Lessons)
+                {
+                    <li>
+                        <a href="@($"course/{h.Course.Id}/{h.Lesson.Id}")">
+                            @LessonThumb(h.Lesson)
+                            <span class="t">@Highlight(h.Lesson.Title)<span class="muted tiny block">@h.Course.Title</span></span>
+                            <span class="muted tiny">@(h.Lesson.Kind == LessonKind.Video ? Format.Clock(h.Lesson.DurationSeconds) : Format.Long(h.Lesson.DurationSeconds ?? 0))</span>
+                        </a>
+                    </li>
+                }
+            </ul>
+        }
+        @if (results.Transcripts.Count > 0)
+        {
+            <h2 class="row-title with-icon"><Icon Name="message-square" /> @L["Said in a lesson"]</h2>
+            <ul class="lesson-results">
+                @foreach (var h in results.Transcripts)
+                {
+                    <li>
+                        <a href="@($"course/{h.Course.Id}/{h.Lesson.Id}?t={(int)h.Start}&play=1")">
+                            @LessonThumb(h.Lesson)
+                            <span class="t">“@Highlight(h.Text)”<span class="muted tiny block">@h.Lesson.Title · @h.Course.Title</span></span>
+                            <span class="stamp">@Format.Clock(Math.Max(h.Start, 0.5))</span>
+                        </a>
+                    </li>
+                }
+            </ul>
+        }
+        @if (results.Reading.Count > 0)
+        {
+            <h2 class="row-title with-icon"><Icon Name="book-open" /> @L["In reading lessons"]</h2>
+            <ul class="lesson-results">
+                @foreach (var h in results.Reading)
+                {
+                    <li>
+                        <a href="@($"course/{h.Course.Id}/{h.Lesson.Id}")">
+                            @LessonThumb(h.Lesson)
+                            <span class="t">@Highlight(h.Snippet)<span class="muted tiny block">@h.Lesson.Title · @h.Course.Title</span></span>
+                        </a>
+                    </li>
+                }
+            </ul>
+        }
+        @if (results.Notes.Count > 0)
+        {
+            <h2 class="row-title with-icon"><Icon Name="pencil" /> @L["Your notes"]</h2>
+            <ul class="lesson-results">
+                @foreach (var h in results.Notes)
+                {
+                    var video = h.Lesson.Kind == LessonKind.Video;
+                    <li>
+                        <a href="@($"course/{h.Course.Id}/{h.Lesson.Id}" + (video ? $"?t={(int)h.Note.Seconds}" : ""))">
+                            <span class="lthumb doc"><Icon Name="@(h.Note.Kind switch { NoteKind.Bookmark => "bookmark", NoteKind.Highlight => "highlighter", _ => "pencil" })" /></span>
+                            <span class="t">
+                                @Highlight(Format.Clip(string.IsNullOrWhiteSpace(h.Note.Text) ? h.Note.Quote ?? "" : h.Note.Text, 240))
+                                <span class="muted tiny block">@h.Lesson.Title · @h.Course.Title</span>
+                            </span>
+                            @if (video) { <span class="stamp">@Format.Clock(Math.Max(h.Note.Seconds, 0.5))</span> }
+                        </a>
+                    </li>
+                }
+            </ul>
+        }
+    }
+</main>
+
+@code {
+    [SupplyParameterFromQuery(Name = "q")] public string? Q { get; set; }
+    /// <summary>Comma-separated kinds to search (courses, lessons, transcripts, reading, notes); empty is all.</summary>
+    [SupplyParameterFromQuery(Name = "in")] public string? In { get; set; }
+    [SupplyParameterFromQuery(Name = "course")] public string? CourseId { get; set; }
+    [SupplyParameterFromQuery(Name = "library")] public int? Library_ { get; set; }
+    [SupplyParameterFromQuery(Name = "tag")] public string? Tag { get; set; }
+
+    private static readonly (SearchKinds Kind, string Label, string Icon)[] KindChips =
+    [
+        (SearchKinds.Courses, "Courses", "graduation-cap"),
+        (SearchKinds.Lessons, "Lessons", "play"),
+        (SearchKinds.Transcripts, "Transcripts", "message-square"),
+        (SearchKinds.Reading, "Reading", "book-open"),
+        (SearchKinds.Notes, "Notes", "pencil"),
+    ];
+
+    private string text = "";
+    private SearchKinds kinds = SearchKinds.All;
+    private SearchResults results = SearchResults.Empty;
+    private List<TagCount> tagCounts = [];
+    private bool searching;
+    private CancellationTokenSource? typing;
+
+    private List<LibraryInfo> VisibleLibraries => Library.Libraries.Where(l => Access is null || Access.AllowsLibrary(l.Id)).Where(l => Library.Courses.Any(c => c.LibraryId == l.Id)).ToList();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await EnsureUserAsync();
+        if (SendGuestToCourse()) return;
+        tagCounts = await Tags.CountsAsync(Library.CoursesFor(Access));
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        await EnsureUserAsync();
+        if (IsGuest) return;
+        text = Q ?? "";
+        kinds = SearchService.ParseKinds(In);
+        searching = true;
+        results = string.IsNullOrWhiteSpace(Q) ? SearchResults.Empty
+            : await Search.SearchAsync(UserId, Access, new SearchQuery(Q, kinds, CourseId, Library_, Tag, 60));
+        searching = false;
+    }
+
+    /// <summary>Count shown on a kind's chip (only for what was searched).</summary>
+    private int? Count(SearchKinds kind) => string.IsNullOrWhiteSpace(Q) || !kinds.HasFlag(kind) ? null : kind switch
+    {
+        SearchKinds.Courses => results.Courses.Count,
+        SearchKinds.Lessons => results.Lessons.Count,
+        SearchKinds.Transcripts => results.Transcripts.Count,
+        SearchKinds.Reading => results.Reading.Count,
+        _ => results.Notes.Count,
+    };
+
+    private async Task Typed()
+    {
+        // Wait for a pause in typing, then search (the address keeps the search, so Back and sharing work).
+        typing?.Cancel();
+        var cts = typing = new CancellationTokenSource();
+        try { await Task.Delay(350, cts.Token); } catch (TaskCanceledException) { return; }
+        Go(q: text, replace: true);
+    }
+
+    private void Submit() => Go(q: text);
+
+    private void ToggleKind(SearchKinds kind)
+    {
+        // From "everything", a chip means "only this"; otherwise chips add and remove kinds.
+        var next = kinds == SearchKinds.All ? kind : kinds ^ kind;
+        if (next == SearchKinds.None) next = SearchKinds.All;
+        Go(kinds: next);
+    }
+
+    private void Go(string? q = null, SearchKinds? kinds = null, string? course = "", int? library = -1, string? tag = "", bool replace = false)
+    {
+        var parts = new List<string>();
+        var query = q ?? Q;
+        if (!string.IsNullOrWhiteSpace(query)) parts.Add("q=" + Uri.EscapeDataString(query.Trim()));
+        var k = kinds ?? this.kinds;
+        if (k != SearchKinds.All)
+            parts.Add("in=" + string.Join(",", Enum.GetValues<SearchKinds>().Where(x => x is not (SearchKinds.None or SearchKinds.All) && k.HasFlag(x)).Select(x => x.ToString().ToLowerInvariant())));
+        var c = course == "" ? CourseId : course;
+        if (c is not null) parts.Add("course=" + Uri.EscapeDataString(c));
+        var l = library == -1 ? Library_ : library;
+        if (l is not null) parts.Add("library=" + l);
+        var t = tag == "" ? Tag : tag;
+        if (t is not null) parts.Add("tag=" + Uri.EscapeDataString(t));
+        Nav.NavigateTo("search" + (parts.Count > 0 ? "?" + string.Join("&", parts) : ""), replace: replace);
+    }
+
+    private MarkupString Highlight(string value)
+    {
+        // Marks every searched word, in one pass so a word can't match inside an earlier mark.
+        var html = System.Net.WebUtility.HtmlEncode(value);
+        var terms = (Q ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Select(t => System.Text.RegularExpressions.Regex.Escape(System.Net.WebUtility.HtmlEncode(t))).Distinct().ToList();
+        if (terms.Count == 0) return new MarkupString(html);
+        html = System.Text.RegularExpressions.Regex.Replace(html, string.Join("|", terms.OrderByDescending(t => t.Length)), m => $"<mark>{m.Value}</mark>",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        return new MarkupString(html);
+    }
+
+    private static RenderFragment LessonThumb(Lesson l) => __builder =>
+    {
+        if (l.Kind == LessonKind.Video)
+        {
+            <span class="lthumb" style="background-image:url('@l.ThumbUrl')"></span>
+        }
+        else
+        {
+            <span class="lthumb doc"><Icon Name="file-text" /></span>
+        }
+    };
+}

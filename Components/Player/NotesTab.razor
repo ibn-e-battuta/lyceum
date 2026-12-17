@@ -1,0 +1,181 @@
+@* The Notes and Bookmarks tabs: your own (to write, edit, share or delete) and the ones your household shared. *@
+@inject UserDataService UserData
+@inject CommentService Comments
+@inject CourseLibrary Library
+@inject NavigationManager Nav
+
+@{
+    var list = Notes.Where(n => n.Kind == Kind && (allLessons || n.LessonPath == Ctx.Lesson.RelativePath))
+        .OrderBy(n => LessonIndex(n.LessonPath)).ThenBy(n => n.Seconds).ToList();
+}
+<div class="notes">
+    @if (Kind == NoteKind.Note)
+    {
+        @if (Draft is null)
+        {
+            <button class="btn note-start" @onclick="StartNote">
+                <Icon Name="pencil" /> @(Ctx.IsVideo ? L["Create a new note at the current time"] : L["Create a new note"])
+            </button>
+        }
+        else
+        {
+            <div class="note-editor">
+                @if (Ctx.IsVideo) { <span class="stamp">@Format.Clock(Math.Max(Draft.At, 0.5))</span> }
+                @if (Draft.Quote is not null)
+                {
+                    <div class="ask-quote">
+                        <blockquote>@Format.Clip(Draft.Quote, 400)</blockquote>
+                        <button class="btn ghost small" title="@L["Remove the quote"]" @onclick="() => Draft.Quote = null"><Icon Name="x" /></button>
+                    </div>
+                }
+                <textarea @ref="noteRef" rows="4" placeholder="@(Draft.Quote is null ? L["Write your note…"] : L["Write your note about this passage…"])" @bind="Draft.Text" @bind:event="oninput" autofocus></textarea>
+                <div class="row">
+                    <button class="btn primary small" disabled="@string.IsNullOrWhiteSpace(Draft.Text)" @onclick="SaveNote">@L["Save note"]</button>
+                    <button class="btn ghost small" @onclick="() => DraftChanged.InvokeAsync(null)">@L["Cancel"]</button>
+                </div>
+            </div>
+        }
+    }
+    else if (Ctx.IsVideo)
+    {
+        <button class="btn note-start" @onclick="OnBookmarkNow"><Icon Name="bookmark" /> @L["Bookmark the current moment"] <span class="muted">(B)</span></button>
+    }
+
+    <div class="notes-filter">
+        <label class="toggle"><input type="radio" name="scope" checked="@(!allLessons)" @onchange="() => allLessons = false" /> @L["This lesson"]</label>
+        <label class="toggle"><input type="radio" name="scope" checked="@allLessons" @onchange="() => allLessons = true" /> @L["All lessons"]</label>
+        <a class="tiny accent push" href="@($"api/notes.md?course={Ctx.Course.Id}")" download>@L["Export as Markdown"]</a>
+    </div>
+
+    @if (list.Count == 0)
+    {
+        <p class="muted">@(Kind == NoteKind.Note ? L["No notes yet."] : L["No bookmarks yet."])</p>
+    }
+    @foreach (var n in list)
+    {
+        var nl = Library.FindByPath(n.LessonPath)?.Lesson;
+        <div class="note">
+            <button class="stamp" title="@L["Jump to this moment"]" @onclick="() => JumpTo(n.LessonPath, n.Seconds)">@(nl?.Kind == LessonKind.Video ? Format.Clock(Math.Max(n.Seconds, 0.5)) : null)@if (nl?.Kind != LessonKind.Video) { <Icon Name="file-text" /> }</button>
+            <div class="note-body">
+                @if (allLessons) { <div class="muted tiny">@nl?.Title</div> }
+                @if (editing == n.Id)
+                {
+                    <textarea rows="3" @bind="editingText" @bind:event="oninput"></textarea>
+                    <div class="row">
+                        <button class="btn primary small" @onclick="() => SaveEdit(n)">@L["Save"]</button>
+                        <button class="btn ghost small" @onclick="() => editing = null">@L["Cancel"]</button>
+                    </div>
+                }
+                else
+                {
+                    @if (n.Quote is not null) { <blockquote class="qa-quote note-quote">@Format.Clip(n.Quote, 300)</blockquote> }
+                    <div class="note-text">@(string.IsNullOrWhiteSpace(n.Text) ? (Kind == NoteKind.Bookmark ? L["Bookmark"] : "") : n.Text)</div>
+                }
+            </div>
+            <div class="note-actions">
+                @if (!Ctx.IsGuest)
+                {
+                    <button class="icon-btn @(n.Shared ? "on" : "")" title="@(n.Shared ? L["Shared with the household — click to make private"] : L["Private — click to share with the household"])" @onclick="() => ToggleShare(n)"><Icon Name="@(n.Shared ? "users" : "lock")" /></button>
+                }
+                <button class="icon-btn" title="@L["Edit"]" @onclick="() => { editing = n.Id; editingText = n.Text; }"><Icon Name="pencil" /></button>
+                <button class="icon-btn" title="@L["Delete"]" @onclick="() => Delete(n)"><Icon Name="trash-2" /></button>
+            </div>
+        </div>
+    }
+
+    @{ var others = SharedNotes.Where(n => n.Kind == Kind && (allLessons || n.LessonPath == Ctx.Lesson.RelativePath)).ToList(); }
+    @if (others.Count > 0)
+    {
+        <h3 class="res-head"><Icon Name="users" /> @L["Shared by your household"]</h3>
+        @foreach (var n in others)
+        {
+            var nl = Library.FindByPath(n.LessonPath)?.Lesson;
+            <div class="note shared">
+                <button class="stamp" @onclick="() => JumpTo(n.LessonPath, n.Seconds)">@(nl?.Kind == LessonKind.Video ? Format.Clock(Math.Max(n.Seconds, 0.5)) : null)@if (nl?.Kind != LessonKind.Video) { <Icon Name="file-text" /> }</button>
+                <div class="note-body">
+                    <div class="muted tiny">@n.Author@(allLessons ? " · " + nl?.Title : "")</div>
+                    @if (n.Quote is not null) { <blockquote class="qa-quote note-quote">@Format.Clip(n.Quote, 300)</blockquote> }
+                    <div class="note-text">@(string.IsNullOrWhiteSpace(n.Text) ? L["Bookmark"] : n.Text)</div>
+                </div>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    [CascadingParameter] public LessonContext Ctx { get; set; } = default!;
+    [Parameter] public NoteKind Kind { get; set; } = NoteKind.Note;
+    /// <summary>This person's notes in the course. The tab adds to and removes from it, then calls <see cref="OnChanged"/>.</summary>
+    [Parameter, EditorRequired] public List<Note> Notes { get; set; } = default!;
+    [Parameter] public IReadOnlyList<SharedNoteView> SharedNotes { get; set; } = [];
+    /// <summary>The note being written; the page keeps it so "Note" on selected text can start one.</summary>
+    [Parameter] public NoteDraft? Draft { get; set; }
+    [Parameter] public EventCallback<NoteDraft?> DraftChanged { get; set; }
+    [Parameter] public EventCallback OnBookmarkNow { get; set; }
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private ElementReference noteRef;
+    private bool allLessons;
+    private int? editing;
+    private string editingText = "";
+    private NoteDraft? focused;
+
+    private int LessonIndex(string path)
+    {
+        for (var i = 0; i < Ctx.Lessons.Count; i++) if (Ctx.Lessons[i].RelativePath == path) return i;
+        return -1;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // A new draft (from the button or from selected text) gets the cursor.
+        if (Draft is null || ReferenceEquals(Draft, focused)) return;
+        focused = Draft;
+        try { await noteRef.FocusAsync(); } catch (Exception) { /* not on the page (yet) */ }
+    }
+
+    private async Task StartNote()
+    {
+        var at = await Ctx.CurrentTime();
+        if (Ctx.IsVideo) await Ctx.Pause();
+        await DraftChanged.InvokeAsync(new NoteDraft { At = at });
+    }
+
+    private async Task SaveNote()
+    {
+        if (Draft is null || string.IsNullOrWhiteSpace(Draft.Text)) return;
+        Notes.Add(await UserData.AddNoteAsync(Ctx.UserId, Ctx.Course, Ctx.Lesson, NoteKind.Note, Draft.At, Draft.Text, Draft.Quote));
+        await DraftChanged.InvokeAsync(null);
+        await OnChanged.InvokeAsync();
+    }
+
+    private async Task SaveEdit(Note n)
+    {
+        await UserData.UpdateNoteAsync(Ctx.UserId, n.Id, editingText);
+        n.Text = editingText.Trim();
+        editing = null;
+    }
+
+    private async Task Delete(Note n)
+    {
+        await UserData.DeleteNoteAsync(Ctx.UserId, n.Id);
+        Notes.Remove(n);
+        await OnChanged.InvokeAsync();
+    }
+
+    private async Task ToggleShare(Note n)
+    {
+        await Comments.SetNoteSharedAsync(Ctx.UserId, n.Id, !n.Shared);
+        n.Shared = !n.Shared;
+    }
+
+    private async Task JumpTo(string lessonPath, double seconds)
+    {
+        if (lessonPath == Ctx.Lesson.RelativePath)
+        {
+            await Ctx.Seek(seconds);
+            return;
+        }
+        if (Library.FindByPath(lessonPath) is { } target) Nav.NavigateTo($"course/{target.Course.Id}/{target.Lesson.Id}?t={(int)seconds}");
+    }
+}

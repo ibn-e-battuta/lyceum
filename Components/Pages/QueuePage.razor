@@ -1,0 +1,100 @@
+@page "/queue"
+@inherits AppPage
+@implements IDisposable
+@inject QueueService Queue
+@inject ProgressService ProgressService
+
+<PageTitle>@L["Watch later"] · Lyceum</PageTitle>
+
+<TopNav />
+
+<main class="home narrow">
+    <PageHeader Title="@L["Watch later"]">
+        <Subtitle>@(items.Count == 0 ? "" : $"{(items.Count == 1 ? L["1 lesson"] : L["{0} lessons", items.Count])} · {Format.Long(items.Sum(i => i.Lesson.DurationSeconds ?? 0))}")</Subtitle>
+        <Description>@L["Lessons from any course, in the order you want to watch them. Play the queue and each lesson leads to the next; finished lessons leave the queue."]</Description>
+        <ChildContent>
+            @if (items.Count > 0)
+            {
+                <a class="btn primary" href="@PlayHref(items[0])"><Icon Name="play" Class="filled" /> @L["Play queue"]</a>
+                <button class="btn ghost" @onclick="Clear">@L["Clear"]</button>
+            }
+        </ChildContent>
+    </PageHeader>
+
+    @if (items.Count == 0)
+    {
+        <EmptyState Title="@L["Your queue is empty"]" IconName="list-plus" Compact="true">
+            <p class="muted">@L["Use “Watch later” on a lesson, or on a course's page to add the lessons you haven't finished."]</p>
+        </EmptyState>
+    }
+    else
+    {
+        <ol class="queue panel">
+            @foreach (var (e, i) in items.Select((e, i) => (e, i)))
+            {
+                var p = progress.GetValueOrDefault(e.Lesson.RelativePath);
+                <li>
+                    <span class="queue-n muted tiny">@(i + 1)</span>
+                    <a href="@PlayHref(e)">
+                        @if (e.Lesson.Kind == LessonKind.Video)
+                        {
+                            <span class="lthumb" style="background-image:url('@e.Lesson.ThumbUrl')"></span>
+                        }
+                        else
+                        {
+                            <span class="lthumb doc"><Icon Name="file-text" /></span>
+                        }
+                        <span class="t">
+                            @e.Lesson.Title
+                            <span class="muted tiny block">@e.Course.Title</span>
+                            @if (p is { Completed: false, PositionSeconds: > 0, DurationSeconds: > 0 })
+                            {
+                                <span class="l-bar"><span style="width:@(p.PositionSeconds / p.DurationSeconds * 100)%"></span></span>
+                            }
+                        </span>
+                        <span class="muted tiny">@(e.Lesson.Kind == LessonKind.Video ? Format.Clock(e.Lesson.DurationSeconds) : L["Reading"])</span>
+                    </a>
+                    <span class="step-actions">
+                        <button class="icon-btn" title="@L["Move up"]" disabled="@(i == 0)" @onclick="() => Move(e, -1)"><Icon Name="arrow-up" /></button>
+                        <button class="icon-btn" title="@L["Move down"]" disabled="@(i == items.Count - 1)" @onclick="() => Move(e, 1)"><Icon Name="arrow-down" /></button>
+                        <button class="icon-btn" title="@L["Remove from your queue"]" @onclick="() => Remove(e)"><Icon Name="x" /></button>
+                    </span>
+                </li>
+            }
+        </ol>
+    }
+</main>
+
+@code {
+    private List<QueueEntry> items = [];
+    private Dictionary<string, LessonProgress> progress = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        await EnsureUserAsync();
+        if (SendGuestToCourse()) return;
+        Queue.Changed += OnChanged;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        items = await Queue.ListAsync(UserId, Access);
+        progress = [];
+        foreach (var c in items.Select(i => i.Course).DistinctBy(c => c.Id))
+            foreach (var kv in await ProgressService.ForCourseAsync(UserId, c)) progress[kv.Key] = kv.Value;
+    }
+
+    private void OnChanged(int userId)
+    {
+        if (userId == UserId) InvokeAsync(async () => { await LoadAsync(); StateHasChanged(); });
+    }
+
+    private static string PlayHref(QueueEntry e) => $"course/{e.Course.Id}/{e.Lesson.Id}?play=1&queue=1";
+
+    private Task Move(QueueEntry e, int delta) => Queue.MoveAsync(UserId, e.Lesson.RelativePath, delta);
+    private Task Remove(QueueEntry e) => Queue.RemoveAsync(UserId, e.Lesson.RelativePath);
+    private Task Clear() => Queue.ClearAsync(UserId);
+
+    public void Dispose() => Queue.Changed -= OnChanged;
+}

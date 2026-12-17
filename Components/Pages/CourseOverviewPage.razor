@@ -4,6 +4,7 @@
 @inject ProgressService ProgressService
 @inject UserDataService UserData
 @inject MediaTools Tools
+@inject QueueService Queue
 
 @if (!loaded)
 {
@@ -51,6 +52,10 @@ else
                     @if (course.TotalSeconds > 0) { <span>@Format.Long(course.TotalSeconds)</span> }
                     @if (course.Resources.Count > 0) { <span class="with-icon"><Icon Name="code" /> @L["Code included"]</span> }
                 </div>
+                @if (!IsGuest)
+                {
+                    <CourseTagsEditor Course="course" IsAdmin="IsAdmin" Visible="@Library.CoursesFor(Access).ToList()" />
+                }
 
                 @if (stats.Started)
                 {
@@ -73,7 +78,16 @@ else
                     {
                         <a class="btn ghost big" href="@($"certificate/{course.Id}")"><Icon Name="graduation-cap" /> @L["Certificate"]</a>
                     }
+                    @if (!IsGuest)
+                    {
+                        <CollectionPicker Course="course" UserId="UserId" />
+                        @if (!complete)
+                        {
+                            <button class="btn ghost big" title="@L["Add the lessons you haven't finished to your watch-later queue"]" @onclick="QueueRemaining"><Icon Name="list-plus" /> @L["Watch later"]</button>
+                        }
+                    }
                 </div>
+                @if (queueMessage is not null) { <div class="good tiny">@queueMessage <a class="accent" href="queue">@L["Open your queue"]</a></div> }
                 @if (stats.Started && stats.ResumeLesson is { } resume && !complete)
                 {
                     <div class="muted tiny">@L["Up next"]: @resume.Title</div>
@@ -85,6 +99,8 @@ else
         {
             <section class="panel overview-about md">@Md.Render(course.Description)</section>
         }
+
+        <CourseReviews Course="course" UserId="UserId" IsAdmin="IsAdmin" IsGuest="IsGuest" />
 
         <div class="row-title with-filters">
             <h2>@L["Course content"]</h2>
@@ -178,6 +194,15 @@ else
     {
         if (open.Count == course!.Sections.Count) open.Clear();
         else open.UnionWith(Enumerable.Range(0, course.Sections.Count));
+    }
+
+    private string? queueMessage;
+
+    private async Task QueueRemaining()
+    {
+        if (course is null || IsGuest) return;
+        var n = await Queue.AddAsync(UserId, course, course.AllLessons.Where(l => !IsDone(l)));
+        queueMessage = n == 0 ? L["These lessons are already in your queue."] : L["Added {0} lessons to your queue.", n];
     }
 
     private async Task ToggleFavorite() => meta = await UserData.UpdateMetaAsync(UserId, course!, x => x.Favorite = !x.Favorite);

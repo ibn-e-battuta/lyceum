@@ -1,0 +1,13 @@
+@* Chapters embedded in the video file. *@
+
+<ol class="chapters">
+    @foreach (var ch in Chapters)
+    {
+        <li><button class="stamp" @onclick="() => Ctx.Seek(ch.Start)">@Format.Clock(Math.Max(ch.Start, 0.5))</button> @ch.Title</li>
+    }
+</ol>
+
+@code {
+    [CascadingParameter] public LessonContext Ctx { get; set; } = default!;
+    [Parameter, EditorRequired] public IReadOnlyList<Chapter> Chapters { get; set; } = default!;
+}

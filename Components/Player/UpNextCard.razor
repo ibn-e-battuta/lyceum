@@ -1,0 +1,23 @@
+@* "Up next" over the player while autoplay counts down to the next lesson. *@
+
+<div class="up-next">
+    @if (Next.Kind == LessonKind.Video)
+    {
+        <div class="up-next-thumb" style="background-image:url('@Next.ThumbUrl')"></div>
+    }
+    <div class="muted tiny">@(FromQueue ? L["Up next in your queue"] : L["Up next"])</div>
+    <div class="up-next-title">@Next.Title</div>
+    <div class="up-next-actions">
+        <button class="btn primary" @onclick="OnPlay">@L["Play now ({0})", Seconds]</button>
+        <button class="btn ghost" @onclick="OnCancel">@L["Cancel"]</button>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Lesson Next { get; set; } = default!;
+    [Parameter] public int Seconds { get; set; }
+    /// <summary>The next lesson comes from the watch-later queue rather than the course.</summary>
+    [Parameter] public bool FromQueue { get; set; }
+    [Parameter] public EventCallback OnPlay { get; set; }
+    [Parameter] public EventCallback OnCancel { get; set; }
+}

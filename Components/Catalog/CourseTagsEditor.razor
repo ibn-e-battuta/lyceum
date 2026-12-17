@@ -1,0 +1,61 @@
+@* A course's tags on its details page; admins can edit the ones added in Lyceum (course.json's stay). *@
+@implements IDisposable
+@inject TagService Tags
+
+<div class="course-tags">
+    @if (editing)
+    {
+        <div class="row">
+            <input class="grow" list="all-tags" placeholder="@L["Tags, separated by commas: rust, beginner"]" @bind="text" @bind:event="oninput" />
+            <datalist id="all-tags">
+                @foreach (var t in known) { <option value="@t.Tag"></option> }
+            </datalist>
+            <button class="btn primary small" @onclick="Save">@L["Save"]</button>
+            <button class="btn ghost small" @onclick="() => editing = false">@L["Cancel"]</button>
+        </div>
+        @if (Course.ManifestTags.Count > 0)
+        {
+            <p class="muted tiny">@L["From course.json (edit the file to change these): {0}", string.Join(", ", Course.ManifestTags)]</p>
+        }
+    }
+    else
+    {
+        <TagChips Tags="all" />
+        @if (IsAdmin)
+        {
+            <button class="btn ghost small" @onclick="Edit"><Icon Name="tag" /> @(all.Count == 0 ? L["Add tags"] : L["Edit tags"])</button>
+        }
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Course Course { get; set; } = default!;
+    [Parameter] public bool IsAdmin { get; set; }
+    /// <summary>All courses this person can see, to suggest tags already in use.</summary>
+    [Parameter] public IReadOnlyList<Course> Visible { get; set; } = [];
+
+    private IReadOnlyList<string> all = [];
+    private List<TagCount> known = [];
+    private bool editing;
+    private string text = "";
+
+    protected override void OnInitialized() => Tags.Changed += OnChanged;
+    protected override async Task OnParametersSetAsync() => all = await Tags.TagsOfAsync(Course);
+    private void OnChanged() => InvokeAsync(async () => { all = await Tags.TagsOfAsync(Course); StateHasChanged(); });
+
+    private async Task Edit()
+    {
+        text = string.Join(", ", await Tags.AddedTagsAsync(Course));
+        known = await Tags.CountsAsync(Visible);
+        editing = true;
+    }
+
+    private async Task Save()
+    {
+        if (!IsAdmin) return;
+        await Tags.SetAsync(Course, TagService.Parse(text));
+        editing = false;
+    }
+
+    public void Dispose() => Tags.Changed -= OnChanged;
+}

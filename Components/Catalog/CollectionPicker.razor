@@ -1,0 +1,43 @@
+@* "In collections": tick which of your collections a course belongs to, or start a new one. *@
+@inject CollectionService Collections
+
+<details class="collection-picker">
+    <summary class="btn ghost big"><Icon Name="library" /> @(InCount == 0 ? L["Add to collection"] : (InCount == 1 ? L["In 1 collection"] : L["In {0} collections", InCount]))</summary>
+    <div class="menu panel">
+        @foreach (var c in mine)
+        {
+            <label class="toggle"><input type="checkbox" checked="@c.CoursePaths.Contains(Course.FolderName)" @onchange="e => Set(c, (bool)e.Value!)" /> @c.Name</label>
+        }
+        <form class="row" @onsubmit="Create" @onsubmit:preventDefault>
+            <input placeholder="@L["New collection…"]" @bind="newName" @bind:event="oninput" maxlength="@CollectionService.MaxName" />
+            <button class="btn ghost small" type="submit" disabled="@string.IsNullOrWhiteSpace(newName)">@L["Create"]</button>
+        </form>
+        <a class="tiny accent" href="collections">@L["Manage collections"] <Icon Name="arrow-right" Class="trailing" /></a>
+    </div>
+</details>
+
+@code {
+    [Parameter, EditorRequired] public Course Course { get; set; } = default!;
+    [Parameter, EditorRequired] public int UserId { get; set; }
+
+    private List<CollectionView> mine = [];
+    private string newName = "";
+    private int InCount => mine.Count(c => c.CoursePaths.Contains(Course.FolderName));
+
+    protected override async Task OnParametersSetAsync() => await LoadAsync();
+
+    private async Task LoadAsync() => mine = (await Collections.ListAsync(UserId)).Where(c => c.Mine).ToList();
+
+    private async Task Set(CollectionView c, bool include)
+    {
+        await Collections.SetCourseAsync(UserId, c.Id, Course, include);
+        await LoadAsync();
+    }
+
+    private async Task Create()
+    {
+        if (await Collections.CreateAsync(UserId, newName) is { } id) await Collections.SetCourseAsync(UserId, id, Course, true);
+        newName = "";
+        await LoadAsync();
+    }
+}

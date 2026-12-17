@@ -18,6 +18,9 @@ public sealed class ProgressService(IDbContextFactory<ProgressDb> dbFactory, ISe
     /// <summary>Raised whenever someone's progress changes (used by the admin dashboard's "watching now").</summary>
     public event Action<int, Course, Lesson>? Watched;
 
+    /// <summary>Raised when someone finishes a lesson (watched to the end or marked complete): the queue and badges react.</summary>
+    public event Action<int, Course, Lesson>? LessonCompleted;
+
     /// <summary>A lesson counts as complete once 92% has been watched (skips end credits/outros).</summary>
     private const double CompleteThreshold = 0.92;
 
@@ -99,6 +102,7 @@ public sealed class ProgressService(IDbContextFactory<ProgressDb> dbFactory, ISe
         }
         if (!lessonCompleted) return;
         await Activity.RecordAsync(userId, ActivityType.LessonCompleted, course, lesson);
+        LessonCompleted?.Invoke(userId, course, lesson);
         var done = await db.Progress.CountAsync(p => p.UserId == userId && p.CoursePath == course.FolderName && p.Completed);
         if (done >= course.LessonCount) await Activity.RecordAsync(userId, ActivityType.CourseCompleted, course);
     }

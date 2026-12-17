@@ -1,0 +1,45 @@
+@* What the player shows instead of the video: today's time is up (kids), or the video is being prepared for this browser. *@
+
+<div class="preparing">
+    @if (TimeUp)
+    {
+        <Icon Name="hourglass" Class="big" />
+        <strong>@L["That's all for today"]</strong>
+        <div class="muted tiny">@L["You've used today's {0} minutes. See you tomorrow!", DailyLimitMinutes]</div>
+    }
+    else if (Error is not null)
+    {
+        <div class="error">@Error</div>
+    }
+    else if (Job is { } job)
+    {
+        <div class="spinner"></div>
+        <div>@(job.Variant == PlaybackVariant.Remux ? L["Preparing this video for your browser…"] : L["Converting this video for your browser…"])</div>
+        @if (job.State == JobState.Running)
+        {
+            <div class="bar"><span style="width:@(job.Percent)%"></span></div>
+            <div class="muted tiny">@job.Percent% · @L["you can keep browsing; it continues in the background"]</div>
+        }
+        else if (job.State == JobState.Queued)
+        {
+            <div class="muted tiny">@L["Waiting for other conversions to finish…"]</div>
+        }
+        else if (job.State == JobState.Failed)
+        {
+            <div class="error tiny">@job.Error</div>
+            <button class="btn ghost small" @onclick="OnRetry">@L["Try again"]</button>
+        }
+    }
+    else
+    {
+        <div class="spinner"></div>
+    }
+</div>
+
+@code {
+    [Parameter] public bool TimeUp { get; set; }
+    [Parameter] public int DailyLimitMinutes { get; set; }
+    [Parameter] public string? Error { get; set; }
+    [Parameter] public PrepareJob? Job { get; set; }
+    [Parameter] public EventCallback OnRetry { get; set; }
+}

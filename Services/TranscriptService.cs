@@ -194,14 +194,16 @@ public sealed partial class TranscriptService(
 
     // ---------- search ----------
 
-    public async Task<List<TranscriptHit>> SearchAsync(string query, AccessScope? allowedLibraries, int limit = 40)
+    /// <summary>Lines said in lessons that contain the query. <paramref name="lessonPaths"/> limits the search to some lessons (one course, say).</summary>
+    public async Task<List<TranscriptHit>> SearchAsync(string query, AccessScope? allowedLibraries, int limit = 40, IReadOnlyCollection<string>? lessonPaths = null)
     {
         query = query.Trim();
         if (query.Length < 3) return [];
         await using var db = await dbFactory.CreateDbContextAsync();
         var pattern = "%" + query.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%";
-        var rows = await db.Cues.AsNoTracking()
-            .Where(c => EF.Functions.Like(c.Text, pattern, "\\"))
+        var cues = db.Cues.AsNoTracking().Where(c => EF.Functions.Like(c.Text, pattern, "\\"));
+        if (lessonPaths is not null) cues = cues.Where(c => lessonPaths.Contains(c.LessonPath));
+        var rows = await cues
             .OrderBy(c => c.LessonPath).ThenBy(c => c.Start)
             .Take(limit * 4)
             .ToListAsync();

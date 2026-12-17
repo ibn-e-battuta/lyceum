@@ -28,6 +28,8 @@
             <div class="muted tiny">
                 @L["{0} lessons", Course.LessonCount]@(Course.TotalSeconds > 0 ? $" · {Format.Long(Course.TotalSeconds)}" : "")
             </div>
+            @if (Rating is { Count: > 0 } r) { <StarRating Value="r.Average" Count="r.Count" /> }
+            @if (Tags is { Count: > 0 } tags) { <TagChips Tags="tags" Max="3" Links="false" /> }
             @if (Stats?.Started == true)
             {
                 <div class="card-progress">
@@ -49,4 +51,7 @@
     [Parameter] public CourseStats? Stats { get; set; }
     [Parameter] public bool Favorite { get; set; }
     [Parameter] public EventCallback OnToggleFavorite { get; set; }
+    /// <summary>The household's average rating, when the course has any.</summary>
+    [Parameter] public CourseRating? Rating { get; set; }
+    [Parameter] public IReadOnlyList<string>? Tags { get; set; }
 }

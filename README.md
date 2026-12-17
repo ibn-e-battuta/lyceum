@@ -13,12 +13,16 @@ Built with ASP.NET Core (.NET 10), Blazor Server and SQLite. It ships as one Doc
 - **Notes, bookmarks & highlights:** notes and bookmarks are tied to a moment in the video. In reading lessons, select text and click **Highlight** to keep it marked on the page (click a highlight to remove it), or **Note** to write a note about that passage. **My study** lists everything you kept — notes, bookmarks, highlights and your questions to the AI — and exports it as Markdown.
 - **Transcripts:** Lyceum uses `.srt`/`.vtt` files next to your videos, or creates transcripts on your server with Whisper, with optional English captions for other languages. You get captions, a transcript that follows along, and search across everything said in every lesson.
 - **AI study tools** (optional, with a local model such as Ollama): lesson summaries, quizzes, flashcards (with Anki export), "ask this course" with links to the exact moments (it searches by meaning when you set an embedding model), and caption translation into 20 languages. They read both video transcripts and Markdown/HTML reading lessons; select text in a lesson or transcript and click **Ask AI** to ask about that passage. Questions form a conversation you can follow up on; each person's are saved per course and stay private unless they share one with the household. Admins can have the summaries, quizzes and flashcards of a lesson or a whole course written in the background, for as long as they choose.
+- **Tags, collections & ratings:** tag courses (from `course.json` or by an admin) and filter the library by tag. Group courses into your own **collections**, private or shared with the household. Give a course **1–5 stars** and a short review; the library can sort by rating.
+- **Watch later:** queue single lessons or a course's unfinished lessons from anywhere, reorder the queue, and play it straight through — each lesson leads to the next one in the queue, and finished lessons drop out.
+- **Search everything:** one page searches course titles, authors, descriptions and tags, lesson titles, what's said in videos, the text of reading lessons and your own notes. Filter by kind, course, library or tag; every word must match.
 - **Spaced repetition:** add flashcards to your review deck and Lyceum brings each one back just before you'd forget it (SM-2, like Anki).
 - **Daily goals & reminders:** set minutes per day and get an ntfy push at your chosen time if you haven't reached them.
 - **Reading lessons:** PDFs, Markdown and HTML pages (with an estimated reading time that counts towards course lengths), including multi-page HTML books whose images, styles and chapter links all work. **Listen** reads a Markdown or HTML lesson aloud with the browser's own voices, highlighting each paragraph (code blocks are skipped); click a paragraph to continue from there. With **Autoplay next** on, it carries on into the next reading lesson. Time spent reading counts towards your stats and daily goal, and a page read (or listened to) to the end is marked complete.
 - **Attachments & code:** slides, PDFs and zips named after a lesson appear next to it. Code folders can be browsed with syntax highlighting or downloaded as a zip.
 - **Offline:** save lessons or whole courses on a phone or laptop and watch without internet. Progress syncs when you're back online.
-- **Stats, paths and motivation:** daily study time (videos and reading), streaks, finish-date estimates, learning paths, printable completion certificates, and a household activity feed.
+- **Stats, paths and motivation:** daily study time (videos and reading), streaks, finish-date estimates, learning paths, **badges** for milestones (lessons, courses, study hours, streaks, study tools), printable completion certificates, and a household activity feed.
+- **Calendar feed:** subscribe in Google Calendar, Apple Calendar or Outlook (**Settings → Calendar feed**) to see your daily study session, days with flashcards due, estimated course finish dates and when your guest links end.
 - **Household:** share notes with everyone who can open a course, discuss each lesson in comments, give **kids' profiles** a daily time limit and their own libraries, and send a **guest link** that opens one course until a date.
 - **Security:** two-factor sign-in with an authenticator app (TOTP) and recovery codes.
 - **For admins:** a dashboard (who's watching now, per-user activity, storage per library, background jobs), a **library health report** (broken files, duplicates, missing transcripts and covers), **scheduled backups** of `/config`, a **Prometheus** `/metrics` endpoint, notifications to **ntfy** or **webhooks**, and a **REST API** with API keys.
@@ -99,6 +103,7 @@ courses/
   "author": "Jane Doe",
   "description": "Traits, smart pointers, concurrency…",
   "cover": "cover.jpg",
+  "tags": ["Rust", "Systems"],
   "sections": [
     { "title": "Traits and types", "start": 1 },
     { "title": "Smart pointers", "start": 15 }
@@ -106,7 +111,7 @@ courses/
 }
 ```
 
-  `start` is the lesson number where a section begins. Admins can also edit these details in the course's Overview tab, but only if `/courses` is mounted read-write.
+  `start` is the lesson number where a section begins. `tags` are shown on the course and in the library's tag filter; admins can add more tags in the app (on the course's page), which are kept in the database. Admins can also edit these details in the course's Overview tab, but only if `/courses` is mounted read-write.
 
 ### More libraries
 
@@ -314,6 +319,8 @@ In **Settings → Notifications**, add any number of destinations:
 
 Events: new course, course removed, transcription batch finished, and someone finished a course (only for people who share their activity).
 
+**Calendar feed:** in **Settings → Calendar feed**, each person can create a private iCalendar (`.ics`) address to subscribe to. It has a daily study event at their reminder time (19:00 if none) as long as their goal, all-day events for days with flashcards due (two weeks ahead), estimated finish dates of courses in progress, and when guest links they made end. The address is shown once; anyone with it can read the feed, so make a new address if it leaks (the old one stops working) or turn it off.
+
 **Daily reminders** are per person: in **Settings → Daily goal & reminders**, each user sets minutes per day, a time, and their own ntfy topic. At that time they get a push if they're short of their goal or have flashcards due, with a link to what they were watching.
 
 ## REST API
@@ -324,7 +331,23 @@ Create a key in **Settings → API keys** and send it as `Authorization: Bearer 
 curl -H "Authorization: Bearer $KEY" https://courses.example.com/api/v1/continue
 ```
 
-The endpoints cover libraries, courses, lessons (with subtitle, attachment and chapter details), progress, notes, search, stats and activity, plus admin rescans. Video elements can't send headers, so media URLs (`/media`, `/subs`, `/thumb`, `/cover`, `/attachment`) also accept `?api_key=`. Keys act as the user who created them.
+The endpoints cover libraries, courses, lessons (with subtitle, attachment and chapter details), progress, notes, search, stats and activity, plus admin rescans. Also:
+
+| | |
+|---|---|
+| `GET /tags`, `GET/PUT /courses/{id}/tags` | tags with course counts; set a course's tags (admins) |
+| `GET /courses?tag=…&collection=…` | courses with their tags and rating, filtered |
+| `GET/POST /collections`, `GET/PATCH/DELETE /collections/{id}`, `PUT/DELETE /collections/{id}/courses/{courseId}` | your collections and shared ones |
+| `GET /courses/{id}/reviews`, `PUT/DELETE /courses/{id}/review` | ratings and reviews; `{ "stars": 1–5, "text": … }` |
+| `GET/POST/PUT/DELETE /queue`, `DELETE /queue/{lessonId}` | the watch-later queue: add `{ "lessonId" }` or `{ "courseId" }`, reorder with `{ "lessonIds": [...] }` |
+| `GET /search?q=…&in=courses,lessons,transcripts,reading,notes&course=…&library=…&tag=…` | everything search |
+| `GET /achievements` | badges with progress |
+| `GET /paths` | learning paths with progress and the next course |
+| `GET /review/counts`, `GET /review/due`, `POST /review/{cardId}` | flashcards; grade with `{ "grade": "again" \| "hard" \| "good" \| "easy" }` |
+| `GET /lessons/{id}/transcript?lang=…`, `GET /lessons/{id}/study` | timed transcript; the AI summary, quiz and flashcards already made (never starts the AI) |
+| `PUT /notes/{id}` | edit a note's text |
+| `GET /stats/days`, `GET /stats/forecast` | study time per day; finish estimates |
+| `POST/DELETE /calendar` | create (returns the address) or turn off your calendar feed | Video elements can't send headers, so media URLs (`/media`, `/subs`, `/thumb`, `/cover`, `/attachment`) also accept `?api_key=`. Keys act as the user who created them.
 
 ## Offline viewing
 

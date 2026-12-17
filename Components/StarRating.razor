@@ -1,0 +1,36 @@
+@* Five stars: shows a rating (half stars round to the nearest whole), or lets someone pick one when ValueChanged is set. *@
+
+@if (ValueChanged.HasDelegate)
+{
+    <span class="stars input" role="radiogroup" aria-label="@L["Your rating"]">
+        @for (var i = 1; i <= 5; i++)
+        {
+            var n = i;
+            <button type="button" role="radio" aria-checked="@(Value == n ? "true" : "false")" class="@(n <= (hover ?? Value) ? "on" : "")"
+                    title="@L[Labels[n - 1]]" @onclick="() => ValueChanged.InvokeAsync(n)" @onmouseover="() => hover = n" @onmouseout="() => hover = null">
+                <Icon Name="star" Class="filled" />
+            </button>
+        }
+    </span>
+}
+else
+{
+    var shown = (int)Math.Round(Value, MidpointRounding.AwayFromZero);
+    <span class="stars" title="@(Count is { } c ? L["{0} out of 5 from {1} ratings", Value.ToString("0.#"), c] : L["{0} out of 5", Value.ToString("0.#")])">
+        @for (var i = 1; i <= 5; i++)
+        {
+            <Icon Name="star" Class="@(i <= shown ? "filled on" : null)" />
+        }
+        @if (Count is { } count) { <span class="muted tiny">@Value.ToString("0.#") (@count)</span> }
+    </span>
+}
+
+@code {
+    [Parameter] public double Value { get; set; }
+    [Parameter] public EventCallback<int> ValueChanged { get; set; }
+    /// <summary>Number of ratings, shown after the stars.</summary>
+    [Parameter] public int? Count { get; set; }
+
+    private int? hover;
+    private static readonly string[] Labels = ["Poor", "Fair", "Good", "Very good", "Excellent"];
+}

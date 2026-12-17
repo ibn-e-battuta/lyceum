@@ -11,22 +11,26 @@
 @inject AiService Ai
 @inject WatchTimeService WatchTime
 @inject CommentService Comments
-@inject QuestionService Questions
-@inject StudyPrep Prep
-@inject ReviewService Reviews
-@inject GuestService Guests
+@inject QueueService Queue
 @inject CastTokenService CastTokens
 @inject AppSettingsService AppSettings
 @inject NavigationManager Nav
 @inject IJSRuntime JS
 
-@if (course is null || lesson is null)
+@*
+    The lesson player. This page owns the player and everything that talks to player.js, reader.js, offline.js and cast.js
+    (they call back into it); the tabs and the course outline are components in Components/Player, which get the open
+    lesson through a cascading LessonContext.
+*@
+
+@if (course is null || lesson is null || ctx is null)
 {
     <EmptyState Title="@L["Course not found"]"><a href="courses">@L["Back to my courses"]</a></EmptyState>
 }
 else
 {
 <PageTitle>@lesson.Title · @course.Title</PageTitle>
+<CascadingValue Value="ctx">
 
 <header class="topbar player-top">
     <a class="brand" href="./" title="@L["Home"]"><span class="logo" aria-hidden="true"></span></a>
@@ -49,15 +53,7 @@ else
             @if (lesson.Kind == LessonKind.Video)
             {
                 <div class="video-wrap @(AudioActive ? "audio" : "")">
-                    @if (timeUp)
-                    {
-                        <div class="preparing">
-                            <Icon Name="hourglass" Class="big" />
-                            <strong>@L["That's all for today"]</strong>
-                            <div class="muted tiny">@L["You've used today's {0} minutes. See you tomorrow!", Me?.DailyLimitMinutes ?? 0]</div>
-                        </div>
-                    }
-                    else if (AudioActive)
+                    @if (AudioActive)
                     {
                         <div class="audio-art" style="background-image:url('@(course.CoverPath is not null ? course.CoverUrl : lesson.ThumbUrl)')">
                             <div class="audio-meta">
@@ -68,7 +64,7 @@ else
                         </div>
                         <audio @key="AttachKey" @ref="videoRef" src="@MediaSrc" controls preload="auto"></audio>
                     }
-                    else if (videoSrc is not null)
+                    else if (videoSrc is not null && !timeUp)
                     {
                         <video @key="AttachKey" @ref="videoRef" src="@videoSrc" poster="@(Tools.Ffmpeg is not null ? lesson.ThumbUrl : null)" controls playsinline preload="auto">
                             @foreach (var t in Transcripts.Tracks(lesson))
@@ -79,35 +75,7 @@ else
                     }
                     else
                     {
-                        <div class="preparing">
-                            @if (playbackError is not null)
-                            {
-                                <div class="error">@playbackError</div>
-                            }
-                            else if (PrepJob is { } job)
-                            {
-                                <div class="spinner"></div>
-                                <div>@(job.Variant == PlaybackVariant.Remux ? L["Preparing this video for your browser…"] : L["Converting this video for your browser…"])</div>
-                                @if (job.State == JobState.Running)
-                                {
-                                    <div class="bar"><span style="width:@(job.Percent)%"></span></div>
-                                    <div class="muted tiny">@job.Percent% · @L["you can keep browsing; it continues in the background"]</div>
-                                }
-                                else if (job.State == JobState.Queued)
-                                {
-                                    <div class="muted tiny">@L["Waiting for other conversions to finish…"]</div>
-                                }
-                                else if (job.State == JobState.Failed)
-                                {
-                                    <div class="error tiny">@job.Error</div>
-                                    <button class="btn ghost small" @onclick="RetryPrepare">@L["Try again"]</button>
-                                }
-                            }
-                            else
-                            {
-                                <div class="spinner"></div>
-                            }
-                        </div>
+                        <PlaybackStatus TimeUp="timeUp" DailyLimitMinutes="@(Me?.DailyLimitMinutes ?? 0)" Error="@playbackError" Job="PrepJob" OnRetry="RetryPrepare" />
                     }
                     <button class="mini-close" title="@L["Back to the player"]"><Icon Name="arrow-up" /></button>
                     <div class="toast" id="player-toast"></div>
@@ -119,43 +87,27 @@ else
                         sandbox="allow-scripts allow-same-origin allow-popups allow-forms allow-downloads allow-popups-to-escape-sandbox"></iframe>
             }
 
-            @if (countdown is not null && nextLesson is not null)
+            @if (countdown is not null && NextLesson is { } next)
             {
-                <div class="up-next">
-                    @if (nextLesson.Kind == LessonKind.Video)
-                    {
-                        <div class="up-next-thumb" style="background-image:url('@nextLesson.ThumbUrl')"></div>
-                    }
-                    <div class="muted tiny">@L["Up next"]</div>
-                    <div class="up-next-title">@nextLesson.Title</div>
-                    <div class="up-next-actions">
-                        <button class="btn primary" @onclick="GoNext">@L["Play now ({0})", countdown]</button>
-                        <button class="btn ghost" @onclick="CancelCountdown">@L["Cancel"]</button>
-                    </div>
-                </div>
+                <UpNextCard Next="next" Seconds="countdown.Value" FromQueue="queueNext is not null" OnPlay="GoNext" OnCancel="CancelCountdown" />
             }
         </div>
 
-        @if (Chapters.Count > 0 && videoSrc is not null)
+        @if (videoSrc is not null)
         {
-            var total = media?.Duration ?? lesson.DurationSeconds ?? Chapters[^1].End;
-            <div class="chapter-bar" id="chapter-bar" data-duration="@total.ToString(System.Globalization.CultureInfo.InvariantCulture)">
-                @foreach (var ch in Chapters)
-                {
-                    <button style="flex:@((ch.End - ch.Start).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture))" title="@Format.Clock(Math.Max(ch.Start, 0.5)) · @ch.Title"
-                            @onclick="() => Seek(ch.Start)"></button>
-                }
-                <span class="playhead"></span>
-            </div>
+            <ChapterBar Chapters="Chapters" Duration="@(media?.Duration ?? lesson.DurationSeconds)" />
         }
 
         <div class="lesson-bar">
             <button class="btn ghost" disabled="@(prevLesson is null)" @onclick="GoPrev" title="@L["Previous lesson"]">‹ @L["Prev"]</button>
             <div class="lesson-heading">
                 <h1>@lesson.Title</h1>
-                <div class="muted tiny">@SectionTitle(CurrentSection?.FullTitle) · @L["Lesson {0} of {1}", lessonIndex + 1, lessons.Count]</div>
+                <div class="muted tiny">
+                    @Format.SectionTitle(L, ctx.CurrentSection?.FullTitle) · @L["Lesson {0} of {1}", lessonIndex + 1, lessons.Count]
+                    @if (FromQueue) { <span class="with-icon"> · <Icon Name="list-plus" /> @L["Playing your queue"]</span> }
+                </div>
             </div>
-            <button class="btn ghost" disabled="@(nextLesson is null)" @onclick="GoNext" title="@L["Next lesson (N)"]">@L["Next"] ›</button>
+            <button class="btn ghost" disabled="@(NextLesson is null)" @onclick="GoNext" title="@L["Next lesson (N)"]">@L["Next"] ›</button>
         </div>
 
         <div class="lesson-tools">
@@ -227,6 +179,13 @@ else
                 }
                 <a class="btn ghost" href="@lesson.ViewUrl" target="_blank">@L["Open in new tab"] <Icon Name="external-link" /></a>
             }
+            @if (!IsGuest)
+            {
+                var queued = queuedPaths.Contains(lesson.RelativePath);
+                <button class="btn @(queued ? "done" : "ghost")" title="@(queued ? L["Remove from your queue"] : L["Watch later: add to your queue"])" @onclick="() => ToggleQueue(lesson)">
+                    <Icon Name="@(queued ? "list-checks" : "list-plus")" /> @(queued ? L["In your queue"] : L["Watch later"])
+                </button>
+            }
             @if (lesson.Attachments.Count > 0)
             {
                 <button class="btn ghost" @onclick='() => SetTab("Resources")'><Icon Name="paperclip" /> @lesson.Attachments.Count</button>
@@ -247,91 +206,45 @@ else
         <div class="tab-body">
             @switch (ShownTab)
             {
-                case "Overview": @OverviewTab() break;
-                case "Notes": @NotesTab(NoteKind.Note) break;
-                case "Bookmarks": @NotesTab(NoteKind.Bookmark) break;
-                case "Highlights": @HighlightsTab() break;
-                case "Chapters": @ChaptersTab() break;
-                case "Transcript": @TranscriptTab() break;
-                case "Study": @StudyTab() break;
-                case "Discussion": @DiscussionTab() break;
-                case "Resources": @ResourcesTab() break;
+                case "Overview":
+                    <OverviewTab Stats="stats" @bind-Meta="meta" Media="media" Variant="variant"
+                                 OnSkipIntroChanged="SetSkipIntro" OnReset="ResetCourse" OnDetailsSaved="LoadAsync" />
+                    break;
+                case "Notes":
+                case "Bookmarks":
+                    <NotesTab Kind="@(ShownTab == "Notes" ? NoteKind.Note : NoteKind.Bookmark)" Notes="notes" SharedNotes="sharedNotes"
+                              @bind-Draft="noteDraft" OnBookmarkNow="AddBookmarkNow" />
+                    break;
+                case "Highlights":
+                    <HighlightsTab Highlights="LessonHighlights" OnShow="ShowHighlight" OnDelete="DeleteHighlight" OnAsk="AskAbout" />
+                    break;
+                case "Chapters":
+                    <ChaptersTab Chapters="Chapters" />
+                    break;
+                case "Transcript":
+                    <TranscriptTab @bind-Language="transcriptLanguage" />
+                    break;
+                case "Discussion":
+                    <DiscussionTab Items="comments" />
+                    break;
+                case "Resources":
+                    <ResourcesTab />
+                    break;
+            }
+            @* Kept on the page once opened, so an answer being written survives a look at another tab. *@
+            @if (studyOpened)
+            {
+                <div hidden="@(ShownTab != "Study")">
+                    <StudyTab Active="@(ShownTab == "Study")" @bind-Quote="askQuote" />
+                </div>
             }
         </div>
     </section>
 
-    <aside class="curriculum">
-        <div class="curriculum-head">
-            <h2>@L["Course content"]</h2>
-            <span class="muted tiny">@L["{0} lessons", course.LessonCount]@(course.TotalSeconds > 0 ? $" · {Format.Long(course.TotalSeconds)}" : "")</span>
-        </div>
-        @foreach (var (section, si) in course.Sections.Select((s, i) => (s, i)))
-        {
-            var open = openSections.Contains(si);
-            var done = section.Lessons.Count(IsDone);
-            var top = TopFolder(section);
-            var groupMembers = GroupIndexes(top);
-            var grouped = groupMembers.Count > 1;
-            @if (grouped && groupMembers[0] == si)
-            {
-                // Header for a top-level folder with nested chapters, e.g. "Part One".
-                var members = groupMembers.Select(i => course.Sections[i]).ToList();
-                var groupOpen = groupMembers.Any(openSections.Contains);
-                <button class="group-head @(groupOpen ? "open" : "")" @onclick="() => ToggleGroup(groupMembers)">
-                    <div>
-                        <div class="group-title">@top</div>
-                        <div class="muted tiny">@members.Sum(m => m.Lessons.Count(IsDone)) / @members.Sum(m => m.Lessons.Count)@(members.Sum(m => m.TotalSeconds) is > 0 and var secs ? $" · {Format.Long(secs)}" : "") · @L["{0} parts", members.Count]</div>
-                    </div>
-                    <Icon Name="chevron-down" Class="chev" />
-                </button>
-            }
-            <div class="section @(open ? "open" : "") @(grouped ? "nested" : "")">
-                <button class="section-head" @onclick="() => ToggleSection(si)">
-                    <div>
-                        <div class="section-title">@(grouped ? RelativeTitle(section, top) : SectionTitle(section.FullTitle))</div>
-                        <div class="muted tiny">@done / @section.Lessons.Count@(section.TotalSeconds > 0 ? $" · {Format.Long(section.TotalSeconds)}" : "")</div>
-                    </div>
-                    <Icon Name="chevron-down" Class="chev" />
-                </button>
-                @if (open)
-                {
-                    <ul>
-                        @foreach (var l in section.Lessons)
-                        {
-                            var p = progress.GetValueOrDefault(l.RelativePath);
-                            var partial = p is { Completed: false, PositionSeconds: > 0, DurationSeconds: > 0 } ? p.PositionSeconds / p.DurationSeconds * 100 : 0;
-                            var marks = notes.Count(n => n.LessonPath == l.RelativePath);
-                            <li class="@(l.Id == lesson.Id ? "current" : "")" id="@($"l-{l.Id}")">
-                                <button class="check @(IsDone(l) ? "on" : "")" title="@(IsDone(l) ? L["Mark as not complete"] : L["Mark as complete"])"
-                                        @onclick="() => ToggleComplete(l)">@if (IsDone(l)) { <Icon Name="check" /> }</button>
-                                <a href="@($"course/{course.Id}/{l.Id}")">
-                                    <span class="l-title">@(lessons.IndexOf(l) + 1). @l.Title</span>
-                                    <span class="l-meta muted tiny">
-                                        <span><Icon Name="@(l.Kind == LessonKind.Video ? "play" : "file-text")" /> @(l.Kind == LessonKind.Video ? Format.Clock(l.DurationSeconds) : l.DurationSeconds is > 0 ? L["Reading · {0}", Format.Long(l.DurationSeconds.Value)] : L["Reading"])</span>
-                                        @if (marks > 0) { <span title="@L["Notes and bookmarks"]">· <Icon Name="pencil" /> @marks</span> }
-                                        @if (l.Attachments.Count > 0) { <span title="@L["Attachments"]">· <Icon Name="paperclip" /> @l.Attachments.Count</span> }
-                                    </span>
-                                    @if (partial > 0)
-                                    {
-                                        <span class="l-bar"><span style="width:@(partial)%"></span></span>
-                                    }
-                                </a>
-                            </li>
-                        }
-                    </ul>
-                }
-            </div>
-        }
-        @if (CanSaveOffline)
-        {
-            <div class="curriculum-foot">
-                <button class="btn ghost small" @onclick="SaveCourseOffline" disabled="@(courseOffline is not null)">
-                    @if (courseOffline is { } co) { @L["Saving course… {0}", co] } else { <Icon Name="download" /> @L["Save whole course offline"] }
-                </button>
-            </div>
-        }
-    </aside>
+    <CurriculumSidebar Progress="progress" Notes="notes" Queued="queuedPaths" CanSaveOffline="CanSaveOffline" CourseOffline="@courseOffline"
+                       OnToggleComplete="ToggleComplete" OnToggleQueue="ToggleQueue" OnSaveCourseOffline="SaveCourseOffline" />
 </div>
+</CascadingValue>
 }
 
 @code {
@@ -340,6 +253,9 @@ else
     [SupplyParameterFromQuery(Name = "t")] public double? StartAt { get; set; }
     /// <summary>Set by explicit "play" links (Resume, a lesson in the outline). Without it the first video waits for a click.</summary>
     [SupplyParameterFromQuery(Name = "play")] public string? Play { get; set; }
+    /// <summary>Opened from the watch-later queue: "Next" goes to the next queued lesson, in any course.</summary>
+    [SupplyParameterFromQuery(Name = "queue")] public string? QueueParam { get; set; }
+    private bool FromQueue => QueueParam is not null && !IsGuest;
     /// <summary>True once the viewer has moved to another lesson in this player (next, outline, up-next).</summary>
     private bool switchedLesson;
 
@@ -361,21 +277,31 @@ else
 
     private Course? course;
     private Lesson? lesson;
+    private LessonContext? ctx;
     private List<Lesson> lessons = [];
     private int lessonIndex;
     private Lesson? prevLesson, nextLesson;
+    /// <summary>When playing the queue: what comes next in it.</summary>
+    private QueueEntry? queueNext;
+    private Lesson? NextLesson => FromQueue ? queueNext?.Lesson : nextLesson;
     private Dictionary<string, LessonProgress> progress = [];
     private CourseStats stats = new(0, 0, null, null);
     private CourseMeta meta = new();
     private List<Note> notes = [];
-    private List<LearningPath> paths = [];
-    private readonly HashSet<int> openSections = [];
+    private HashSet<string> queuedPaths = [];
     private bool sidebarOpen = true;
     private bool autoplay = true;
+    private bool aiEnabled;
     private double playbackRate = 1;
     private int? countdown;
     private CancellationTokenSource? countdownCts;
     private string tab = "Overview";
+    private bool studyOpened;
+    /// <summary>Text selected in the lesson to ask the AI about (Study tab).</summary>
+    private string? askQuote;
+    /// <summary>The note being written in the Notes tab.</summary>
+    private NoteDraft? noteDraft;
+    private string? transcriptLanguage;
 
     private ElementReference videoRef, viewerRef;
     private IJSObjectReference? module, offline, reader;
@@ -418,18 +344,24 @@ else
     // household
     private List<CommentView> comments = [];
     private List<SharedNoteView> sharedNotes = [];
-    private List<GuestLinkInfo> guestLinks = [];
-    private string guestLabel = "";
-    private int guestDays = 7;
-    private string? newGuestUrl;
 
     // offline
     private bool offlineSaved;
     private int? offlineProgress;
     private string? courseOffline;
 
+    // listening to reading lessons (reader.js)
+    private static readonly double[] ReadRates = [0.75, 1, 1.25, 1.5, 1.75, 2];
+    private bool canSpeak;
+    private string readerState = "idle";
+    private double readRate = 1;
+    private bool listenNext;
+    private string? trackedLesson;
+
     private IEnumerable<double> RateOptions => Rates.Contains(playbackRate) ? Rates : Rates.Append(playbackRate).Order();
-    private Section? CurrentSection => course?.Sections.FirstOrDefault(s => s.Lessons.Contains(lesson!));
+
+    private List<Note> LessonHighlights => lesson is null ? [] :
+        notes.Where(n => n.Kind == NoteKind.Highlight && n.LessonPath == lesson.RelativePath).OrderBy(n => n.Seconds).ToList();
 
     private int? TabCount(string t) => t switch
     {
@@ -437,7 +369,7 @@ else
         "Bookmarks" => notes.Count(n => n.Kind == NoteKind.Bookmark),
         "Highlights" => LessonHighlights.Count,
         "Chapters" => Chapters.Count,
-        "Resources" => course is null || lesson is null ? null : course.Resources.Count + lesson.Attachments.Count + (CurrentSection?.Files.Count ?? 0),
+        "Resources" => course is null || lesson is null ? null : course.Resources.Count + lesson.Attachments.Count + (ctx?.CurrentSection?.Files.Count ?? 0),
         "Discussion" => comments.Count,
         _ => null,
     };
@@ -445,7 +377,6 @@ else
     protected override void OnInitialized()
     {
         Library.Changed += OnLibraryChanged;
-        Prep.Changed += OnPrepChanged;
         Transcripts.Changed += OnServiceChanged;
         Transcoder.Changed += OnTranscoderChanged;
         Transcoder.Changed += OnAudioMaybeReady;
@@ -482,8 +413,7 @@ else
 
         if (previous != lesson.Id)
         {
-            CancelNote();
-            ResetStudy();
+            noteDraft = null;
             castError = null;
             comments = IsGuest ? [] : await Comments.ForLessonAsync(lesson);
             if (audioMode && lesson.Kind == LessonKind.Video) Transcoder.Enqueue(lesson, PlaybackVariant.Audio);
@@ -493,9 +423,6 @@ else
             playbackError = null;
             offlineProgress = null;
             transcriptLanguage = null;
-            var sectionIndex = course.Sections.ToList().FindIndex(s => s.Lessons.Contains(lesson));
-            if (sectionIndex >= 0) openSections.Add(sectionIndex);
-            if (tab == "Study") await LoadStudyAsync();
         }
 
         if (Me is { IsKid: true } kid)
@@ -515,28 +442,39 @@ else
     {
         course = Library.GetCourse(CourseId);
         if (course is not null && !CourseLibrary.CanAccess(course, Access)) course = null;
-        if (course is null) { lesson = null; return; }
+        if (course is null) { lesson = null; ctx = null; return; }
 
         lessons = course.AllLessons.ToList();
         progress = await ProgressService.ForCourseAsync(UserId, course);
         stats = ProgressService.Stats(course, progress);
         meta = await UserData.MetaAsync(UserId, course);
         notes = await UserData.NotesForCourseAsync(UserId, course);
-        paths = await UserData.PathsAsync(UserId);
         if (!IsGuest)
         {
             sharedNotes = await Comments.SharedNotesAsync(course, UserId);
-            if (!IsKid) guestLinks = await Guests.ListAsync(UserId, IsAdmin, course.FolderName);
+            queuedPaths = await Queue.LessonPathsAsync(UserId);
         }
 
         lesson = LessonId is null
             ? stats.ResumeLesson ?? lessons.FirstOrDefault()
             : lessons.FirstOrDefault(l => l.Id == LessonId);
-        if (lesson is null) return;
+        if (lesson is null) { ctx = null; return; }
 
         lessonIndex = lessons.IndexOf(lesson);
         prevLesson = lessonIndex > 0 ? lessons[lessonIndex - 1] : null;
         nextLesson = lessonIndex < lessons.Count - 1 ? lessons[lessonIndex + 1] : null;
+        // Worked out now: finishing this lesson takes it out of the queue.
+        queueNext = FromQueue ? await Queue.NextAfterAsync(UserId, lesson.RelativePath, Access) : null;
+
+        if (ctx is null || ctx.Lesson != lesson || ctx.Course != course)
+        {
+            ctx = new LessonContext
+            {
+                Course = course, Lesson = lesson, Lessons = lessons,
+                UserId = UserId, IsAdmin = IsAdmin, IsGuest = IsGuest, IsKid = IsKid, AiEnabled = aiEnabled,
+                Seek = Seek, CurrentTime = CurrentTime, Pause = PauseAsync, Toast = ToastAsync, OpenWith = OpenWithAsync,
+            };
+        }
     }
 
     private bool disposed;
@@ -559,8 +497,8 @@ else
             autoplay = await module.InvokeAsync<bool>("getAutoplay");
             var savedTab = await module.InvokeAsync<string?>("getPref", "lyceum.tab", "Overview");
             tab = savedTab is not null && TabNames.Contains(savedTab) ? savedTab : "Overview";
-            if (tab == "Study") await LoadStudyAsync();
             if (tab == "Discussion" && IsGuest) tab = "Overview";
+            if (tab == "Study") studyOpened = true;
             audioMode = await module.InvokeAsync<bool>("getPref", "lyceum.audio", false);
             if (audioMode && lesson?.Kind == LessonKind.Video) Transcoder.Enqueue(lesson, PlaybackVariant.Audio);
             await offline.InvokeVoidAsync("flushProgress");
@@ -609,7 +547,7 @@ else
                 await module.InvokeVoidAsync("attach", videoRef, viewerRef, selfRef, lesson.Id, resumeAt, playbackRate, meta.SkipIntroSeconds, new
                 {
                     title = lesson.Title, course = course!.Title, artwork = new Uri(new Uri(Nav.BaseUri), course.CoverPath is not null ? course.CoverUrl : lesson.ThumbUrl).ToString(),
-                    hasNext = nextLesson is not null, hasPrev = prevLesson is not null,
+                    hasNext = NextLesson is not null, hasPrev = prevLesson is not null,
                     autoplay = play,
                 });
                 offlineSaved = offline is not null && await offline.InvokeAsync<bool>("isSaved", lesson.Id);
@@ -669,190 +607,34 @@ else
     private async Task SetTab(string t)
     {
         tab = t;
-        if (t == "Study") await LoadStudyAsync();
+        if (t == "Study") studyOpened = true;
         if (module is not null) await module.InvokeVoidAsync("setPref", "lyceum.tab", t);
     }
+
+    // ---------- what the tabs can ask of the page (LessonContext) ----------
 
     private async Task Seek(double seconds)
     {
         if (module is not null) await module.InvokeVoidAsync("seek", seconds);
     }
 
-    // ---------- tabs ----------
+    private async Task<double> CurrentTime() =>
+        module is not null && lesson?.Kind == LessonKind.Video && videoSrc is not null ? await module.InvokeAsync<double>("getTime") : 0;
 
-    private RenderFragment OverviewTab() => __builder =>
+    private async Task PauseAsync()
     {
-        <div class="overview">
-            <div class="overview-main">
-                @if (LessonText is { } text)
-                {
-                    <h2>@lesson!.Title</h2>
-                    <div class="md lesson-text" data-askable>@CourseText(text)</div>
-                }
-                <h2>@L["About this course"]</h2>
-                @if (!string.IsNullOrWhiteSpace(course!.Author)) { <div class="muted">@L["By {0}", course.Author]</div> }
-                @if (!string.IsNullOrWhiteSpace(course.Description)) { <p class="description">@course.Description</p> }
-                <div class="facts">
-                    <div><strong>@course.LessonCount</strong><span>@L["lessons"]</span></div>
-                    <div><strong>@course.Sections.Count</strong><span>@L["sections"]</span></div>
-                    <div><strong>@(course.TotalSeconds > 0 ? Format.Long(course.TotalSeconds) : "—")</strong><span>@L["to watch and read"]</span></div>
-                    <div><strong>@stats.Percent%</strong><span>@L["complete"]</span></div>
-                </div>
-                @if (stats.Total > 0 && stats.Completed == stats.Total)
-                {
-                    <a class="certificate-link" href="@($"certificate/{course.Id}")"><Icon Name="graduation-cap" /> @L["You finished this course — view your certificate"]</a>
-                }
+        if (module is not null && lesson?.Kind == LessonKind.Video && videoSrc is not null) await module.InvokeVoidAsync("pause");
+    }
 
-                <h3>@L["Keyboard shortcuts"]</h3>
-                <div class="shortcuts">
-                    <span><kbd>Space</kbd>/<kbd>K</kbd> @L["play/pause"]</span>
-                    <span><kbd>←</kbd><kbd>→</kbd> 5s</span>
-                    <span><kbd>J</kbd><kbd>L</kbd> 10s</span>
-                    <span><kbd>&lt;</kbd><kbd>&gt;</kbd> @L["speed ±0.1"]</span>
-                    <span><kbd>↑</kbd><kbd>↓</kbd> @L["volume"]</span>
-                    <span><kbd>F</kbd> @L["fullscreen"]</span>
-                    <span><kbd>M</kbd> @L["mute"]</span>
-                    <span><kbd>P</kbd> @L["picture-in-picture"]</span>
-                    <span><kbd>B</kbd> @L["bookmark"]</span>
-                    <span><kbd>C</kbd> @L["captions"]</span>
-                    <span><kbd>N</kbd> @L["next lesson"]</span>
-                </div>
-            </div>
-
-            <div class="overview-side">
-                <div class="panel">
-                    <h3>@L["Course settings"]</h3>
-                    <label class="field">
-                        <span>@L["Skip the first {0} s of every lesson", meta.SkipIntroSeconds]</span>
-                        <input type="range" min="0" max="60" step="1" value="@meta.SkipIntroSeconds" @onchange="SetSkipIntro" />
-                    </label>
-                    <label class="toggle"><input type="checkbox" checked="@meta.Favorite" @onchange="ToggleFavorite" /> @L["Favourite"]</label>
-                    <label class="toggle"><input type="checkbox" checked="@meta.Archived" @onchange="ToggleArchived" /> @L["Archived (hidden from \"All courses\")"]</label>
-                    @if (paths.Count > 0)
-                    {
-                        <div class="row">
-                            <select @bind="pathToAdd">
-                                <option value="0">@L["Add to learning path…"]</option>
-                                @foreach (var p in paths)
-                                {
-                                    var inPath = p.Items.Any(i => i.CoursePath == course.FolderName);
-                                    <option value="@p.Id" disabled="@inPath">@p.Name@(inPath ? " ✓" : "")</option>
-                                }
-                            </select>
-                            <button class="btn ghost small" disabled="@(pathToAdd == 0)" @onclick="AddToPath">@L["Add"]</button>
-                        </div>
-                    }
-                    else
-                    {
-                        <a class="tiny accent" href="paths">@L["Create a learning path"] <Icon Name="arrow-right" Class="trailing" /></a>
-                    }
-                </div>
-
-                @if (IsAdmin)
-                {
-                    <div class="panel">
-                        <h3>@L["Course details"] <span class="muted tiny">(course.json)</span></h3>
-                        @if (manifest is null)
-                        {
-                            <button class="btn ghost small" @onclick="EditDetails">@L["Edit title, author, description…"]</button>
-                        }
-                        else
-                        {
-                            <label class="field"><span>@L["Title"]</span><input @bind="manifest.Title" placeholder="@course.FolderName" /></label>
-                            <label class="field"><span>@L["Author"]</span><input @bind="manifest.Author" /></label>
-                            <label class="field"><span>@L["Description"]</span><textarea rows="4" @bind="manifest.Description"></textarea></label>
-                            <label class="field"><span>@L["Cover image file in the course folder"]</span><input @bind="manifest.Cover" placeholder="cover.jpg" /></label>
-                            <div class="row">
-                                <button class="btn primary small" @onclick="SaveDetails">@L["Save"]</button>
-                                <button class="btn ghost small" @onclick="() => manifest = null">@L["Cancel"]</button>
-                            </div>
-                            @if (manifestError is not null) { <div class="error tiny">@manifestError</div> }
-                        }
-                    </div>
-                }
-
-                @if (!IsGuest && !IsKid)
-                {
-                    <div class="panel">
-                        <h3><Icon Name="link" /> @L["Share with a guest"]</h3>
-                        <p class="muted tiny">@L["Anyone with the link can watch this course (nothing else) until it expires — no account needed."]</p>
-                        <div class="row">
-                            <input placeholder="@L["Who is it for? e.g. Alex"]" @bind="guestLabel" />
-                            <select @bind="guestDays">
-                                <option value="1">@L["1 day"]</option>
-                                <option value="7">@L["7 days"]</option>
-                                <option value="30">@L["30 days"]</option>
-                                <option value="90">@L["90 days"]</option>
-                            </select>
-                            <button class="btn ghost small" @onclick="CreateGuestLink">@L["Create link"]</button>
-                        </div>
-                        @if (newGuestUrl is not null)
-                        {
-                            <p class="good tiny">@L["Copy this link now — it won't be shown again:"]</p>
-                            <div class="api-key">@newGuestUrl</div>
-                        }
-                        @foreach (var g in guestLinks)
-                        {
-                            <div class="job">
-                                <span class="job-title">@g.Label <span class="muted tiny">· @(g.Expired ? L["expired"] : L["until {0}", g.ExpiresAt.ToLocalTime().ToString("d MMM")]) · @L["{0} visits", g.Visits]</span></span>
-                                <button class="icon-btn" title="@L["Revoke"]" @onclick="() => RevokeGuest(g)"><Icon Name="trash-2" /></button>
-                            </div>
-                        }
-                    </div>
-                }
-
-                <details class="panel file-info">
-                    <summary>@L["File details"]</summary>
-                    <div class="muted tiny"><code>@lesson!.RelativePath</code> · @(lesson.SizeBytes / 1024 / 1024) MB</div>
-                    @if (media is not null)
-                    {
-                        <div class="muted tiny">@media.Container · @(media.VideoCodec ?? "–")@(media.Is10Bit ? " 10-bit" : "") · @(media.AudioCodec ?? "–")@(media.Width > 0 ? $" · {media.Width}×{media.Height}" : "") · @(variant switch { PlaybackVariant.Remux => L["playing a repackaged copy"], PlaybackVariant.H264 => L["playing a converted copy"], _ => L["playing the original file"] })</div>
-                    }
-                    <button class="btn ghost small" @onclick="ResetCourse">@L["Reset course progress"]</button>
-                </details>
-            </div>
-        </div>
-    };
-
-    private string newNoteText = "";
-    private double? newNoteAt;
-    private string? newNoteQuote;
-    private ElementReference noteRef;
-    private bool notesAllLessons;
-    private int? editingNote;
-    private string editingText = "";
-
-    private List<Note> LessonHighlights => lesson is null ? [] :
-        notes.Where(n => n.Kind == NoteKind.Highlight && n.LessonPath == lesson.RelativePath).OrderBy(n => n.Seconds).ToList();
-
-    private RenderFragment HighlightsTab() => __builder =>
+    private async Task ToastAsync(string text)
     {
-        var list = LessonHighlights;
-        <div class="notes">
-            <p class="muted tiny">@L["Select text in the lesson and click Highlight to keep it. Highlights show on the page each time you open it."]</p>
-            @if (list.Count == 0)
-            {
-                <p class="muted">@L["No highlights yet."]</p>
-            }
-            @foreach (var n in list)
-            {
-                <div class="note">
-                    <button class="stamp" title="@L["Show on the page"]" @onclick="() => ShowHighlight(n)"><Icon Name="highlighter" /></button>
-                    <div class="note-body">
-                        <blockquote class="note-text highlight-text">@n.Text</blockquote>
-                        <div class="muted tiny">@Format.Ago(n.CreatedAt)</div>
-                    </div>
-                    <div class="note-actions">
-                        @if (aiEnabled)
-                        {
-                            <button class="icon-btn" title="@L["Ask AI"]" @onclick="() => AskAbout(n.Text)"><Icon Name="sparkles" /></button>
-                        }
-                        <button class="icon-btn" title="@L["Delete"]" @onclick="() => DeleteHighlight(n)"><Icon Name="trash-2" /></button>
-                    </div>
-                </div>
-            }
-        </div>
-    };
+        if (module is not null) await module.InvokeVoidAsync("toast", text);
+    }
+
+    private async Task<string?> OpenWithAsync(string with, ResourceFolder r) =>
+        module is null ? null : await module.InvokeAsync<string?>("openWith", with, r.Id, "");
+
+    // ---------- highlights (drawn on the page by reader.js) ----------
 
     [JSInvokable]
     public Task AddHighlight(string text, double at) => InvokeAsync(async () =>
@@ -867,7 +649,8 @@ else
 
     private async Task DeleteHighlight(Note n)
     {
-        await DeleteNote(n);
+        await UserData.DeleteNoteAsync(UserId, n.Id);
+        notes.Remove(n);
         await PushHighlightsAsync();
     }
 
@@ -883,449 +666,40 @@ else
         await reader.InvokeVoidAsync("setHighlights", lesson.IsPage ? lesson.Id : null, LessonHighlights.Select(n => new { id = n.Id, text = n.Text }));
     }
 
-    private RenderFragment NotesTab(NoteKind kind) => __builder =>
+    [JSInvokable]
+    public Task RemoveHighlight(int id) => InvokeAsync(async () =>
     {
-        var list = notes.Where(n => n.Kind == kind && (notesAllLessons || n.LessonPath == lesson!.RelativePath))
-            .OrderBy(n => lessons.FindIndex(l => l.RelativePath == n.LessonPath)).ThenBy(n => n.Seconds).ToList();
-        <div class="notes">
-            @if (kind == NoteKind.Note)
-            {
-                @if (newNoteAt is null)
-                {
-                    <button class="btn note-start" @onclick="StartNote">
-                        <Icon Name="pencil" /> @(lesson!.Kind == LessonKind.Video ? L["Create a new note at the current time"] : L["Create a new note"])
-                    </button>
-                }
-                else
-                {
-                    <div class="note-editor">
-                        @if (lesson!.Kind == LessonKind.Video) { <span class="stamp">@Format.Clock(Math.Max(newNoteAt.Value, 0.5))</span> }
-                        @if (newNoteQuote is not null)
-                        {
-                            <div class="ask-quote">
-                                <blockquote>@Clip(newNoteQuote, 400)</blockquote>
-                                <button class="btn ghost small" title="@L["Remove the quote"]" @onclick="() => newNoteQuote = null"><Icon Name="x" /></button>
-                            </div>
-                        }
-                        <textarea @ref="noteRef" rows="4" placeholder="@(newNoteQuote is null ? L["Write your note…"] : L["Write your note about this passage…"])" @bind="newNoteText" @bind:event="oninput" autofocus></textarea>
-                        <div class="row">
-                            <button class="btn primary small" disabled="@string.IsNullOrWhiteSpace(newNoteText)" @onclick="SaveNote">@L["Save note"]</button>
-                            <button class="btn ghost small" @onclick="CancelNote">@L["Cancel"]</button>
-                        </div>
-                    </div>
-                }
-            }
-            else if (lesson!.Kind == LessonKind.Video)
-            {
-                <button class="btn note-start" @onclick="AddBookmarkNow"><Icon Name="bookmark" /> @L["Bookmark the current moment"] <span class="muted">(B)</span></button>
-            }
+        if (notes.FirstOrDefault(n => n.Id == id && n.Kind == NoteKind.Highlight) is not { } n) return;
+        await DeleteHighlight(n);
+        StateHasChanged();
+    });
 
-            <div class="notes-filter">
-                <label class="toggle"><input type="radio" name="scope" checked="@(!notesAllLessons)" @onchange="() => notesAllLessons = false" /> @L["This lesson"]</label>
-                <label class="toggle"><input type="radio" name="scope" checked="@notesAllLessons" @onchange="() => notesAllLessons = true" /> @L["All lessons"]</label>
-                <a class="tiny accent push" href="@($"api/notes.md?course={course!.Id}")" download>@L["Export as Markdown"]</a>
-            </div>
-
-            @if (list.Count == 0)
-            {
-                <p class="muted">@(kind == NoteKind.Note ? L["No notes yet."] : L["No bookmarks yet."])</p>
-            }
-            @foreach (var n in list)
-            {
-                var nl = Library.FindByPath(n.LessonPath)?.Lesson;
-                <div class="note">
-                    <button class="stamp" title="@L["Jump to this moment"]" @onclick="() => JumpTo(n)">@(nl?.Kind == LessonKind.Video ? Format.Clock(Math.Max(n.Seconds, 0.5)) : null)@if (nl?.Kind != LessonKind.Video) { <Icon Name="file-text" /> }</button>
-                    <div class="note-body">
-                        @if (notesAllLessons) { <div class="muted tiny">@nl?.Title</div> }
-                        @if (editingNote == n.Id)
-                        {
-                            <textarea rows="3" @bind="editingText" @bind:event="oninput"></textarea>
-                            <div class="row">
-                                <button class="btn primary small" @onclick="() => SaveEdit(n)">@L["Save"]</button>
-                                <button class="btn ghost small" @onclick="() => editingNote = null">@L["Cancel"]</button>
-                            </div>
-                        }
-                        else
-                        {
-                            @if (n.Quote is not null) { <blockquote class="qa-quote note-quote">@Clip(n.Quote, 300)</blockquote> }
-                            <div class="note-text">@(string.IsNullOrWhiteSpace(n.Text) ? (kind == NoteKind.Bookmark ? L["Bookmark"] : "") : n.Text)</div>
-                        }
-                    </div>
-                    <div class="note-actions">
-                        @if (!IsGuest)
-                        {
-                            <button class="icon-btn @(n.Shared ? "on" : "")" title="@(n.Shared ? L["Shared with the household — click to make private"] : L["Private — click to share with the household"])" @onclick="() => ToggleShare(n)"><Icon Name="@(n.Shared ? "users" : "lock")" /></button>
-                        }
-                        <button class="icon-btn" title="@L["Edit"]" @onclick="() => { editingNote = n.Id; editingText = n.Text; }"><Icon Name="pencil" /></button>
-                        <button class="icon-btn" title="@L["Delete"]" @onclick="() => DeleteNote(n)"><Icon Name="trash-2" /></button>
-                    </div>
-                </div>
-            }
-
-            @{ var others = sharedNotes.Where(n => n.Kind == kind && (notesAllLessons || n.LessonPath == lesson!.RelativePath)).ToList(); }
-            @if (others.Count > 0)
-            {
-                <h3 class="res-head"><Icon Name="users" /> @L["Shared by your household"]</h3>
-                @foreach (var n in others)
-                {
-                    var nl = Library.FindByPath(n.LessonPath)?.Lesson;
-                    <div class="note shared">
-                        <button class="stamp" @onclick="() => JumpToShared(n)">@(nl?.Kind == LessonKind.Video ? Format.Clock(Math.Max(n.Seconds, 0.5)) : null)@if (nl?.Kind != LessonKind.Video) { <Icon Name="file-text" /> }</button>
-                        <div class="note-body">
-                            <div class="muted tiny">@n.Author@(notesAllLessons ? " · " + nl?.Title : "")</div>
-                            @if (n.Quote is not null) { <blockquote class="qa-quote note-quote">@Clip(n.Quote, 300)</blockquote> }
-                            <div class="note-text">@(string.IsNullOrWhiteSpace(n.Text) ? L["Bookmark"] : n.Text)</div>
-                        </div>
-                    </div>
-                }
-            }
-        </div>
-    };
-
-    private string newComment = "";
-    private bool commentAtTime = true;
-
-    // Text files that came with the course, shown in the lesson instead of only as downloads:
-    // "9. Create A Template.md" (the lesson's notes) and "9. Create A Template - Comments.md" (comments saved from the course website).
-    private Attachment? LessonText => lesson is null || lesson.Kind != LessonKind.Video ? null
-        : lesson.Attachments.FirstOrDefault(a => a.Extension == "md"
-            && Path.GetFileNameWithoutExtension(a.Name).Equals(Path.GetFileNameWithoutExtension(lesson.FullPath), StringComparison.OrdinalIgnoreCase));
-    private Attachment? SiteComments => lesson?.Attachments.FirstOrDefault(a => a.Extension == "md"
-        && Path.GetFileNameWithoutExtension(a.Name).EndsWith(" - Comments", StringComparison.OrdinalIgnoreCase));
-    private readonly Dictionary<string, MarkupString> _courseText = [];
-    private MarkupString CourseText(Attachment a)
+    /// <summary>Text selected in a lesson page, its Overview text or the transcript (reader.js): ask the AI about it.</summary>
+    [JSInvokable]
+    public Task AskAbout(string text) => InvokeAsync(async () =>
     {
-        if (_courseText.TryGetValue(a.Id, out var html)) return html;
-        string text;
-        try { text = a.SizeBytes > 512 * 1024 ? "" : File.ReadAllText(a.FullPath); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { text = ""; }
-        // Hidden notes such as "<!-- source URL -->" stay hidden (raw HTML is off, so they'd show as text).
-        text = System.Text.RegularExpressions.Regex.Replace(text, @"<!--.*?-->", "", System.Text.RegularExpressions.RegexOptions.Singleline);
-        string rendered = Md.Render(text).Value;
-        // Links to other files of the course ("../Guides/Part 9.md") open that lesson or file in Lyceum.
-        var dir = Path.GetDirectoryName(a.FullPath)!;
-        rendered = System.Text.RegularExpressions.Regex.Replace(rendered, @"href=""(?!https?:|mailto:|#)([^""]+)""", m =>
+        if (!aiEnabled || string.IsNullOrWhiteSpace(text)) return;
+        askQuote = text.Trim() is { Length: > 2000 } t ? t[..2000] : text.Trim();
+        if (tab != "Study") await SetTab("Study");
+        StateHasChanged();
+    });
+
+    /// <summary>Text selected in the lesson (reader.js): start a note about it.</summary>
+    [JSInvokable]
+    public Task NoteAbout(string text, double at) => InvokeAsync(async () =>
+    {
+        if (lesson is null || string.IsNullOrWhiteSpace(text)) return;
+        // A video note keeps its moment; a reading note remembers where on the page it is.
+        noteDraft = new NoteDraft
         {
-            string full;
-            try { full = Path.GetFullPath(Path.Combine(dir, Uri.UnescapeDataString(System.Net.WebUtility.HtmlDecode(m.Groups[1].Value)).Split('#')[0])); }
-            catch (Exception ex) when (ex is ArgumentException or UriFormatException) { return m.Value; }
-            if (course!.AllLessons.FirstOrDefault(l => l.FullPath == full) is { } target) return $"href=\"course/{course.Id}/{target.Id}\"";
-            var file = course.AllLessons.SelectMany(l => l.Attachments).Concat(course.Sections.SelectMany(s => s.Files)).FirstOrDefault(f => f.FullPath == full);
-            return file is null ? "href=\"#\"" : $"href=\"{file.Url}\" target=\"_blank\"";
-        });
-        return _courseText[a.Id] = new MarkupString(rendered);
-    }
-
-    private RenderFragment DiscussionTab() => __builder =>
-    {
-        <div class="notes discussion">
-            <p class="muted tiny">@L["Questions and thoughts about this lesson, visible to everyone in the household who can open this course."]</p>
-            @foreach (var c in comments)
-            {
-                <div class="note">
-                    @if (c.Seconds is { } sec && lesson!.Kind == LessonKind.Video)
-                    {
-                        <button class="stamp" @onclick="() => Seek(sec)">@Format.Clock(Math.Max(sec, 0.5))</button>
-                    }
-                    else
-                    {
-                        <span class="avatar">@(c.Author.Length > 0 ? char.ToUpperInvariant(c.Author[0]) : '?')</span>
-                    }
-                    <div class="note-body">
-                        <div class="muted tiny"><strong>@c.Author</strong> · @Format.Ago(c.CreatedAt)</div>
-                        <div class="note-text">@c.Text</div>
-                    </div>
-                    @if (c.UserId == UserId || IsAdmin)
-                    {
-                        <div class="note-actions"><button class="icon-btn" title="@L["Delete"]" @onclick="() => DeleteComment(c)"><Icon Name="trash-2" /></button></div>
-                    }
-                </div>
-            }
-            @if (comments.Count == 0) { <p class="muted">@L["No comments yet. Start the conversation!"]</p> }
-            @if (SiteComments is { } saved)
-            {
-                <h3 class="res-head">@L["From the course website"]</h3>
-                <div class="md site-comments">@CourseText(saved)</div>
-            }
-            <div class="note-editor">
-                <textarea rows="3" maxlength="2000" placeholder="@L["Write a comment…"]" @bind="newComment" @bind:event="oninput"></textarea>
-                <div class="row">
-                    @if (lesson!.Kind == LessonKind.Video)
-                    {
-                        <label class="toggle tiny"><input type="checkbox" @bind="commentAtTime" /> @L["Link to the current moment"]</label>
-                    }
-                    <button class="btn primary small push" disabled="@string.IsNullOrWhiteSpace(newComment)" @onclick="PostComment">@L["Post"]</button>
-                </div>
-            </div>
-        </div>
-    };
-
-    private RenderFragment ChaptersTab() => __builder =>
-    {
-        <ol class="chapters">
-            @foreach (var ch in Chapters)
-            {
-                <li><button class="stamp" @onclick="() => Seek(ch.Start)">@Format.Clock(Math.Max(ch.Start, 0.5))</button> @ch.Title</li>
-            }
-        </ol>
-    };
-
-    private string? transcriptLanguage;
-    private string translateTo = "";
-    private int? translatePercent;
-    private string? translateError;
-
-    private RenderFragment TranscriptTab() => __builder =>
-    {
-        if (lesson!.Kind != LessonKind.Video)
-        {
-            <p class="muted">@L["Reading lessons don't have transcripts."]</p>
-            return;
-        }
-        var tracks = Transcripts.Tracks(lesson);
-        var cues = Transcripts.GetCues(lesson, transcriptLanguage);
-        if (cues.Count > 0)
-        {
-            <div class="transcript-head">
-                <label class="toggle"><input type="checkbox" id="transcript-follow" checked /> @L["Follow along"]</label>
-                @if (tracks.Count > 1)
-                {
-                    <select @bind="transcriptLanguage">
-                        @foreach (var t in tracks) { <option value="@(t.IsOriginal ? "" : t.Language)">@t.Label</option> }
-                    </select>
-                }
-                <span class="muted tiny">@L["Click a line to jump there. Press C to toggle captions on the video."]</span>
-            </div>
-            <div class="transcript" id="transcript" data-askable>
-                @foreach (var c in cues)
-                {
-                    <p data-s="@c.Start.ToString(System.Globalization.CultureInfo.InvariantCulture)"><span class="stamp">@Format.Clock(Math.Max(c.Start, 0.5))</span> @c.Text</p>
-                }
-            </div>
-            @if (aiEnabled && IsAdmin)
-            {
-                <div class="row translate-row">
-                    <span class="muted tiny">@L["Translate captions with AI:"]</span>
-                    <select @bind="translateTo">
-                        <option value="">@L["Choose a language…"]</option>
-                        @foreach (var (langCode, langName) in CaptionLanguages.Where(x => tracks.All(t => t.Language != x.Code)))
-                        {
-                            <option value="@langCode">@langName</option>
-                        }
-                    </select>
-                    <button class="btn ghost small" disabled="@(translateTo == "" || translatePercent is not null)" @onclick="TranslateCaptions">
-                        @(translatePercent is { } tp ? L["Translating… {0}%", tp] : L["Translate"])
-                    </button>
-                    @if (translateError is not null) { <span class="error tiny">@translateError</span> }
-                </div>
-            }
-            return;
-        }
-        var job = Transcripts.JobFor(lesson);
-        <div class="panel">
-            <h3>@L["No transcript yet"]</h3>
-            @if (job is { State: JobState.Queued })
-            {
-                <p>@L["Queued for transcription… ({0} waiting)", Transcripts.Jobs.Count(j => j.State == JobState.Queued)]</p>
-            }
-            else if (job is { State: JobState.Running })
-            {
-                <p>@L["Transcribing… {0}%", job.Percent]</p>
-                <div class="bar"><span style="width:@(job.Percent)%"></span></div>
-            }
-            else if (job is { State: JobState.Failed })
-            {
-                <p class="error">@L["Transcription failed:"] @job.Error</p>
-            }
-            @if (Tools.CanTranscribe && IsAdmin)
-            {
-                <p class="muted">@L["Transcripts are made on the server with Whisper. A lesson takes roughly a tenth of its length."]</p>
-                <div class="row">
-                    <button class="btn primary" disabled="@(job is { State: JobState.Queued or JobState.Running })" @onclick="() => Transcripts.Enqueue(lesson)">@L["Transcribe this lesson"]</button>
-                    <button class="btn ghost" @onclick="() => Transcripts.EnqueueCourse(course!)">@L["Transcribe whole course"]</button>
-                </div>
-            }
-            else if (Tools.CanTranscribe)
-            {
-                <p class="muted">@L["Ask an admin to transcribe this course."]</p>
-            }
-            else
-            {
-                <p class="muted">@L["Put an .srt or .vtt file next to the video with the same name."]</p>
-            }
-        </div>
-    };
-
-    private static readonly (string Code, string Name)[] CaptionLanguages =
-    [
-        ("en", "English"), ("de", "Deutsch"), ("es", "Español"), ("fr", "Français"), ("it", "Italiano"), ("pt", "Português"),
-        ("nl", "Nederlands"), ("pl", "Polski"), ("tr", "Türkçe"), ("ru", "Русский"), ("uk", "Українська"), ("ar", "العربية"),
-        ("hi", "हिन्दी"), ("ur", "اردو"), ("bn", "বাংলা"), ("zh", "中文"), ("ja", "日本語"), ("ko", "한국어"), ("id", "Bahasa Indonesia"), ("vi", "Tiếng Việt"),
-    ];
-
-    private async Task TranslateCaptions()
-    {
-        if (lesson is null || translateTo == "" || !IsAdmin) return;
-        var target = lesson;
-        var lang = translateTo;
-        translateError = null;
-        translatePercent = 0;
-        try
-        {
-            await Ai.TranslateCaptionsAsync(target, lang, new Progress<int>(p => InvokeAsync(() => { translatePercent = p; StateHasChanged(); })));
-            if (lesson?.Id == target.Id) transcriptLanguage = lang;
-        }
-        catch (Exception ex)
-        {
-            translateError = ex.Message;
-        }
-        finally
-        {
-            translatePercent = null;
-            translateTo = "";
-        }
-    }
-
-    // ---------- study (AI) ----------
-
-    private bool aiEnabled;
-    private string? summary;
-    private List<QuizQuestion>? quiz;
-    private Dictionary<int, int> quizAnswers = [];
-    private bool quizChecked;
-    private List<Flashcard>? cards;
-    private HashSet<int> flipped = [];
-    private string? studyBusy;
-    private string? studyError;
-    private string question = "";
-    private string? answer;
-    private List<AiSource> sources = [];
-    private CancellationTokenSource? askCts;
-    // The question being answered right now, and how far along it is: search → read → write.
-    private string? pendingQuestion, pendingQuote, askStage;
-    // This person's saved questions in this course, the conversation on screen, and what the household shared.
-    private List<AskEntry> myQuestions = [];
-    private string? questionsFor;
-    private string conversation = Guid.NewGuid().ToString("N");
-    private List<SharedQuestion> sharedQuestions = [];
-    private readonly Dictionary<int, List<AiSource>> savedSources = [];
-
-    private List<AskEntry> ConvThread => myQuestions.Where(q => q.Conversation == conversation).ToList();
-
-    private static string Clip(string text, int max) => text.Length > max ? text[..max] + "…" : text;
-
-    private string StepClass(string step)
-    {
-        var order = new[] { "search", "read", "write" };
-        var at = Array.IndexOf(order, askStage ?? "search");
-        var i = Array.IndexOf(order, step);
-        return i < at ? "step done" : i == at ? "step now" : "step";
-    }
-
-    private List<AiSource> SourcesOf(AskEntry e)
-    {
-        if (!savedSources.TryGetValue(e.Id, out var list)) savedSources[e.Id] = list = Questions.Sources(e);
-        return list;
-    }
-
-    private RenderFragment QaItem(AskEntry e, bool mine, string? author, bool collapsed = false) => __builder =>
-    {
-        var srcs = SourcesOf(e);
-        <div class="qa @(collapsed ? "compact" : "")">
-            <div class="qa-q">
-                <Icon Name="user" />
-                <span>@if (author is not null) { <strong>@author: </strong> }@e.Question</span>
-                <span class="qa-actions">
-                    @if (mine && !IsGuest)
-                    {
-                        <button class="icon-btn @(e.Shared ? "on" : "")" title="@(e.Shared ? L["Shared with the household — click to make private"] : L["Private — click to share with the household"])" @onclick="() => ToggleShareQuestion(e)"><Icon Name="@(e.Shared ? "users" : "lock")" /></button>
-                    }
-                    @if (mine)
-                    {
-                        <button class="icon-btn" title="@L["Delete"]" @onclick="() => DeleteQuestion(e)"><Icon Name="trash-2" /></button>
-                    }
-                </span>
-            </div>
-            @if (e.Quote is not null) { <blockquote class="qa-quote">@Clip(e.Quote, 300)</blockquote> }
-            @if (collapsed)
-            {
-                <details class="qa-a"><summary class="muted tiny">@L["Show answer"]</summary><div class="answer md">@Md.Render(e.Answer, n => srcs.FirstOrDefault(s => s.Number == n)?.Href)</div></details>
-            }
-            else
-            {
-                <div class="answer md">@Md.Render(e.Answer, n => srcs.FirstOrDefault(s => s.Number == n)?.Href)</div>
-            }
-            @if (!collapsed && srcs.Count > 0)
-            {
-                <details class="sources">
-                    <summary class="muted tiny">@L["{0} sources", srcs.Count]</summary>
-                    @foreach (var s in srcs)
-                    {
-                        <a class="source" href="@s.Href">
-                            <span class="stamp">[@s.Number] @(s.IsReading ? L["Reading"] : Format.Clock(Math.Max(s.Start, 0.5)))</span> @s.Lesson.Title
-                        </a>
-                    }
-                </details>
-            }
-        </div>
-    };
-
-    private async Task LoadQuestionsAsync()
-    {
-        if (course is null || questionsFor == course.FolderName) return;
-        questionsFor = course.FolderName;
-        myQuestions = await Questions.ForCourseAsync(UserId, course);
-        sharedQuestions = IsGuest ? [] : await Questions.SharedForCourseAsync(course, UserId);
-        savedSources.Clear();
-        // Carry on where you left off: the most recent conversation in this course.
-        conversation = myQuestions.LastOrDefault()?.Conversation ?? Guid.NewGuid().ToString("N");
-    }
-
-    private void NewConversation() => conversation = Guid.NewGuid().ToString("N");
-    private void ContinueConversation(string id) => conversation = id;
-
-    private async Task ToggleShareQuestion(AskEntry e)
-    {
-        e.Shared = !e.Shared;
-        await Questions.SetSharedAsync(UserId, e.Id, e.Shared);
-    }
-
-    private async Task DeleteQuestion(AskEntry e)
-    {
-        await Questions.DeleteAsync(UserId, e.Id);
-        myQuestions.Remove(e);
-    }
-
-    private void StopAsk() => askCts?.Cancel();
-
-    private int prepMinutes = 60;
-
-    private void StartPrep(bool wholeCourse)
-    {
-        if (course is null || !IsAdmin || (!wholeCourse && lesson is null)) return;
-        Prep.Start(course, wholeCourse ? null : lesson, TimeSpan.FromMinutes(prepMinutes));
-    }
-
-    private void OnPrepChanged(string coursePath)
-    {
-        if (coursePath != course?.FolderName) return;
-        _ = InvokeAsync(async () =>
-        {
-            // Newly written tools of the open lesson show up without a reload.
-            if (tab == "Study" && studyBusy is null) await LoadStudyAsync();
-            StateHasChanged();
-        });
-    }
-    /// <summary>Text the learner selected in a lesson to ask about.</summary>
-    private string? quote;
-    private ElementReference questionRef;
+            Quote = Format.Clip(text.Trim(), 2000),
+            At = lesson.Kind == LessonKind.Video ? await CurrentTime() : Math.Clamp(at, 0, 1),
+        };
+        if (tab != "Notes") await SetTab("Notes");
+        StateHasChanged();
+    });
 
     // ---------- listening to reading lessons (reader.js) ----------
-
-    private static readonly double[] ReadRates = [0.75, 1, 1.25, 1.5, 1.75, 2];
-    private bool canSpeak;
-    private string readerState = "idle";
-    private double readRate = 1;
 
     private async Task ToggleListen()
     {
@@ -1352,7 +726,7 @@ else
         // Read to the end: the lesson is done (reader.js reports it), and with autoplay on, listening carries on
         // into the next lesson when that is a reading page too.
         readerState = "idle";
-        if (autoplay && reader is not null && nextLesson is { IsPage: true } next && !timeUp)
+        if (autoplay && reader is not null && NextLesson is { IsPage: true } next && !timeUp)
         {
             listenNext = true;
             await reader.InvokeVoidAsync("playWhenLoaded", next.Id, readRate);
@@ -1361,449 +735,7 @@ else
         StateHasChanged();
     });
 
-    private bool listenNext;
-    private string? trackedLesson;
-
-    /// <summary>Text selected in a lesson page, its Overview text or the transcript (reader.js): ask the AI about it.</summary>
-    [JSInvokable]
-    public Task AskAbout(string text) => InvokeAsync(async () =>
-    {
-        if (!aiEnabled || string.IsNullOrWhiteSpace(text)) return;
-        quote = text.Trim() is { Length: > 2000 } t ? t[..2000] : text.Trim();
-        if (tab != "Study") await SetTab("Study");
-        StateHasChanged();
-        await Task.Yield();
-        try { await questionRef.FocusAsync(); } catch (Exception) { /* not rendered yet */ }
-    });
-
-    private void ResetStudy()
-    {
-        summary = null; quiz = null; cards = null; quizAnswers = []; quizChecked = false; flipped = [];
-        studyError = null; studyBusy = null;
-    }
-
-    private async Task LoadStudyAsync()
-    {
-        if (lesson is null || !aiEnabled) return;
-        await LoadQuestionsAsync();
-        summary ??= await Ai.CachedSummaryAsync(lesson);
-        quiz ??= await Ai.CachedQuizAsync(lesson);
-        cards ??= await Ai.CachedFlashcardsAsync(lesson);
-    }
-
-    private RenderFragment StudyTab() => __builder =>
-    {
-        if (!aiEnabled)
-        {
-            <div class="panel">
-                <h3>@L["AI study tools are off"]</h3>
-                <p class="muted">@L["Summaries, quizzes, flashcards and course Q&A use a local AI model (for example Ollama) through the lesson transcripts."]</p>
-                @if (IsAdmin) { <a class="btn ghost small" href="settings#ai">@L["Set up AI in Settings"]</a> }
-                else { <p class="muted tiny">@L["Ask an admin to turn them on."]</p> }
-            </div>
-            return;
-        }
-        if (lesson is null) return;
-        var hasText = Ai.HasLessonText(lesson);
-        <div class="study">
-            @if (studyError is not null) { <p class="error">@studyError</p> }
-
-            <section class="panel ask">
-                <div class="study-head">
-                    <h3><Icon Name="message-square" /> @L["Ask this course"]</h3>
-                    @if (ConvThread.Count > 0 && studyBusy != "ask")
-                    {
-                        <button class="btn ghost small" title="@L["Start over: the next question won't follow on from these"]" @onclick="NewConversation"><Icon Name="plus" /> @L["New conversation"]</button>
-                    }
-                </div>
-                <p class="muted tiny">@L["Answers come from every lesson in this course (video transcripts and reading pages), with links to the parts they're based on. Select text in a lesson to ask about it."]</p>
-
-                @foreach (var e in ConvThread)
-                {
-                    @QaItem(e, mine: true, author: null)
-                }
-                @if (pendingQuestion is not null)
-                {
-                    <div class="qa">
-                        <div class="qa-q"><Icon Name="user" /> <span>@pendingQuestion</span></div>
-                        @if (pendingQuote is not null) { <blockquote class="qa-quote">@Clip(pendingQuote, 300)</blockquote> }
-                        @if (string.IsNullOrEmpty(answer))
-                        {
-                            <div class="ask-steps" role="status">
-                                <span class="@StepClass("search")">@if (askStage == "search") { <span class="dots"><i></i><i></i><i></i></span> } else { <Icon Name="check" /> } @L["Searching the course"]</span>
-                                <span class="@StepClass("read")">@if (askStage == "read") { <span class="dots"><i></i><i></i><i></i></span> } @(sources.Count > 0 ? L["Reading {0} passages", sources.Count] : L["Reading"])</span>
-                                <span class="@StepClass("write")">@L["Writing the answer"]</span>
-                            </div>
-                        }
-                        else
-                        {
-                            <div class="answer md">@Md.Render(answer, n => sources.FirstOrDefault(s => s.Number == n)?.Href)<span class="caret"></span></div>
-                        }
-                        <button class="btn ghost small" @onclick="StopAsk"><Icon Name="square" /> @L["Stop"]</button>
-                    </div>
-                }
-                @if (ConvThread.Count > 0 || pendingQuestion is not null)
-                {
-                    <p class="muted tiny ai-note"><Icon Name="circle-alert" /> @L["AI can make mistakes. Check important answers against the lesson."]</p>
-                }
-
-                @if (quote is not null)
-                {
-                    <div class="ask-quote">
-                        <blockquote>@Clip(quote, 400)</blockquote>
-                        <button class="btn ghost small" title="@L["Don't ask about this passage"]" @onclick="() => quote = null"><Icon Name="x" /></button>
-                    </div>
-                }
-                <form class="row ask-form" @onsubmit="Ask" @onsubmit:preventDefault>
-                    <input @ref="questionRef" placeholder="@(quote is not null ? L["What would you like to know about this passage?"] : ConvThread.Count > 0 ? L["Ask a follow-up question…"] : L["Ask a question about this course…"])" @bind="question" @bind:event="oninput" />
-                    <button class="btn primary small" type="submit" disabled="@(string.IsNullOrWhiteSpace(question) || studyBusy == "ask")">@L["Ask"]</button>
-                </form>
-
-                @{ var earlier = myQuestions.Where(q => q.Conversation != conversation).ToList(); }
-                @if (earlier.Count > 0)
-                {
-                    <details class="qa-history">
-                        <summary>@L["Your earlier questions ({0})", earlier.Count]</summary>
-                        @foreach (var g in earlier.GroupBy(q => q.Conversation).OrderByDescending(g => g.Max(q => q.CreatedAt)))
-                        {
-                            <div class="qa-conv">
-                                <div class="qa-conv-head">
-                                    <span class="muted tiny">@Format.Ago(g.Min(q => q.CreatedAt))</span>
-                                    <button class="btn ghost small" @onclick="() => ContinueConversation(g.Key)">@L["Continue this conversation"]</button>
-                                </div>
-                                @foreach (var e in g.OrderBy(q => q.CreatedAt)) { @QaItem(e, mine: true, author: null, collapsed: true) }
-                            </div>
-                        }
-                    </details>
-                }
-                @if (sharedQuestions.Count > 0)
-                {
-                    <details class="qa-history">
-                        <summary><Icon Name="users" /> @L["Asked by your household ({0})", sharedQuestions.Count]</summary>
-                        @foreach (var sq in sharedQuestions) { @QaItem(sq.Entry, mine: false, author: sq.Author, collapsed: true) }
-                    </details>
-                }
-            </section>
-
-            @if (!hasText && IsAdmin)
-            {
-                <p class="muted">@(lesson.Kind == LessonKind.Video
-                    ? L["Summary, quiz and flashcards for this lesson need its transcript first (see the Transcript tab)."]
-                    : L["This lesson has no text the AI can read (PDFs and other files aren't read yet)."])</p>
-            }
-            else if (hasText && (IsAdmin || summary is not null || quiz is not null || cards is not null))
-            {
-                @* Learners only see what an admin had the AI write; writing it is an admin's job (it keeps the GPU busy). *@
-                <p class="muted tiny ai-note"><Icon Name="circle-alert" /> @L["Summaries, quizzes and flashcards are written by AI and can contain mistakes."]</p>
-                @if (IsAdmin && course is not null && Prep.StatusOf(course) is { } prep)
-                {
-                    <div class="prep-status row" role="status">
-                        <span class="muted tiny">
-                            @if (!prep.Running) { @L["Waiting for another course to finish preparing."] }
-                            else if (prep.Lesson is not null) { <span class="dots"><i></i><i></i><i></i></span> @L["Writing the summary, quiz and flashcards of “{0}”", prep.Lesson] }
-                            else { <span class="dots"><i></i><i></i><i></i></span> @L["Preparing this course: {0} of {1} lessons", prep.Done, prep.Total] }
-                            @if (prep.Until is { } until) { <text> · @L["stops at {0}", until.ToString("HH:mm")]</text> }
-                        </span>
-                        @if (IsAdmin)
-                        {
-                            <button class="btn ghost small" @onclick="() => Prep.Stop(course!)"><Icon Name="square" /> @L["Stop"]</button>
-                        }
-                    </div>
-                }
-                else if (IsAdmin && course is not null && lesson is not null)
-                {
-                    <div class="prep-start row">
-                        <span class="muted tiny">@L["Prepare with AI for at most"]</span>
-                        <select class="prep-duration" @bind="prepMinutes" aria-label="@L["How long it may run"]">
-                            @foreach (var d in StudyPrep.Durations)
-                            {
-                                <option value="@((int)d.TotalMinutes)">@(d.TotalMinutes < 60 ? L["{0} min", d.TotalMinutes] : d.TotalHours == 1 ? L["1 hour"] : L["{0} hours", d.TotalHours])</option>
-                            }
-                        </select>
-                        <button class="btn ghost small" title="@L["Write this lesson's summary, quiz and flashcards in the background"]" @onclick="() => StartPrep(wholeCourse: false)"><Icon Name="sparkles" /> @L["This lesson"]</button>
-                        <button class="btn ghost small" title="@L["Write the summary, quiz and flashcards of every lesson, one at a time, until the time is up"]" @onclick="() => StartPrep(wholeCourse: true)"><Icon Name="layers" /> @L["Whole course"]</button>
-                    </div>
-                    <p class="muted tiny">@L["This keeps the AI server's GPU busy, and its fans loud, while it runs. It stops when the time is up; finished lessons are kept."]</p>
-                }
-                @if (IsAdmin || summary is not null)
-                {
-                <section class="panel">
-                    <div class="study-head">
-                        <h3><Icon Name="notebook-pen" /> @L["Summary"]</h3>
-                        @if (IsAdmin)
-                        {
-                            <button class="btn ghost small" disabled="@(studyBusy is not null)" @onclick='() => RunStudy("summary", regenerate: summary is not null)'>
-                                @(studyBusy == "summary" ? L["Writing…"] : summary is null ? L["Summarize this lesson"] : L["Regenerate"])
-                            </button>
-                        }
-                    </div>
-                    @if (summary is not null) { <div class="md">@Md.Render(summary)</div> }
-                </section>
-                }
-
-                @if (IsAdmin || quiz is not null)
-                {
-                <section class="panel">
-                    <div class="study-head">
-                        <h3><Icon Name="circle-help" /> @L["Quiz"]</h3>
-                        @if (IsAdmin)
-                        {
-                            <button class="btn ghost small" disabled="@(studyBusy is not null)" @onclick='() => RunStudy("quiz", regenerate: quiz is not null)'>
-                                @(studyBusy == "quiz" ? L["Writing questions…"] : quiz is null ? L["Quiz me"] : L["New questions"])
-                            </button>
-                        }
-                    </div>
-                    @if (quiz is not null)
-                    {
-                        @foreach (var (q, qi) in quiz.Select((q, i) => (q, i)))
-                        {
-                            <div class="quiz-q">
-                                <div class="quiz-question">@(qi + 1). @q.Question</div>
-                                @foreach (var (opt, oi) in q.Options.Select((o, i) => (o, i)))
-                                {
-                                    var state = !quizChecked ? "" : oi == q.Answer ? "right" : quizAnswers.GetValueOrDefault(qi, -1) == oi ? "wrong" : "";
-                                    <label class="quiz-option @state">
-                                        <input type="radio" name="@($"q{qi}")" checked="@(quizAnswers.GetValueOrDefault(qi, -1) == oi)" disabled="@quizChecked"
-                                               @onchange="() => quizAnswers[qi] = oi" /> @opt
-                                    </label>
-                                }
-                                @if (quizChecked && !string.IsNullOrWhiteSpace(q.Explanation)) { <div class="muted tiny">@q.Explanation</div> }
-                            </div>
-                        }
-                        <div class="row">
-                            @if (!quizChecked)
-                            {
-                                <button class="btn primary small" disabled="@(quizAnswers.Count < quiz.Count)" @onclick="() => quizChecked = true">@L["Check answers"]</button>
-                            }
-                            else
-                            {
-                                <strong>@L["{0} of {1} correct", quiz.Select((q, i) => quizAnswers.GetValueOrDefault(i, -1) == q.Answer).Count(x => x), quiz.Count]</strong>
-                                <button class="btn ghost small" @onclick="() => { quizAnswers = []; quizChecked = false; }">@L["Try again"]</button>
-                            }
-                        </div>
-                    }
-                </section>
-                }
-
-                @if (IsAdmin || cards is not null)
-                {
-                <section class="panel">
-                    <div class="study-head">
-                        <h3><Icon Name="layers" /> @L["Flashcards"]</h3>
-                        @if (cards is not null && !IsGuest) { <button class="btn ghost small" @onclick="AddCardsToDeck"><Icon Name="plus" /> @L["Add to my review deck"]</button> }
-                        @if (cards is not null) { <a class="btn ghost small" href="@($"api/flashcards/{lesson!.Id}.txt")" download>@L["Export for Anki"]</a> }
-                        @if (IsAdmin)
-                        {
-                            <button class="btn ghost small" disabled="@(studyBusy is not null)" @onclick='() => RunStudy("flashcards", regenerate: cards is not null)'>
-                                @(studyBusy == "flashcards" ? L["Making cards…"] : cards is null ? L["Make flashcards"] : L["New cards"])
-                            </button>
-                        }
-                    </div>
-                    @if (cards is not null)
-                    {
-                        <div class="cards">
-                            @foreach (var (c, ci) in cards.Select((c, i) => (c, i)))
-                            {
-                                <button class="flashcard @(flipped.Contains(ci) ? "flipped" : "")" @onclick="() => { if (!flipped.Remove(ci)) flipped.Add(ci); }">
-                                    <span class="front">@c.Front</span>
-                                    <span class="back">@c.Back</span>
-                                </button>
-                            }
-                        </div>
-                        <p class="muted tiny">@L["Click a card to flip it."]</p>
-                    }
-                </section>
-                }
-            }
-        </div>
-    };
-
-    private async Task RunStudy(string kind, bool regenerate)
-    {
-        // Only admins have the AI write study tools; learners see what was written.
-        if (lesson is null || !IsAdmin) return;
-        var target = lesson;
-        studyBusy = kind;
-        studyError = null;
-        try
-        {
-            if (regenerate) await Ai.ForgetAsync(target, kind);
-            switch (kind)
-            {
-                case "summary": summary = await Ai.SummaryAsync(target); break;
-                case "quiz": quiz = await Ai.QuizAsync(target); quizAnswers = []; quizChecked = false; break;
-                case "flashcards": cards = await Ai.FlashcardsAsync(target); flipped = []; break;
-            }
-        }
-        catch (Exception ex)
-        {
-            studyError = ex.Message;
-        }
-        finally
-        {
-            studyBusy = null;
-        }
-    }
-
-    private async Task Ask()
-    {
-        if (course is null || string.IsNullOrWhiteSpace(question) || studyBusy == "ask") return;
-        var q = question.Trim();
-        var passage = quote;
-        var askedIn = lesson;
-        var conv = conversation;
-        // Follow-ups: the last few questions and answers of this conversation.
-        var history = ConvThread.TakeLast(3).SelectMany(e => new[]
-        {
-            new ChatTurn("user", e.Quote is null ? e.Question : $"About this passage: \"{e.Quote}\"\n\n{e.Question}"),
-            new ChatTurn("assistant", e.Answer),
-        }).ToList();
-        question = "";
-        quote = null;
-        studyBusy = "ask";
-        studyError = null;
-        pendingQuestion = q;
-        pendingQuote = passage;
-        askStage = "search";
-        answer = null;
-        sources = [];
-        askCts?.Cancel();
-        askCts = new CancellationTokenSource();
-        StateHasChanged();
-        try
-        {
-            sources = await Ai.RetrieveAsync(course, passage is null ? q : $"{q} {passage}");
-            askStage = "read";
-            StateHasChanged();
-            var sb = new System.Text.StringBuilder();
-            var last = DateTime.UtcNow;
-            await foreach (var piece in Ai.AskAsync(course, q, sources, history, passage is null ? null : (passage, askedIn), askCts.Token))
-            {
-                sb.Append(piece);
-                if (askStage != "write" && sb.ToString().Trim().Length > 0) { askStage = "write"; answer = sb.ToString(); StateHasChanged(); }
-                if ((DateTime.UtcNow - last).TotalMilliseconds > 120)
-                {
-                    answer = sb.ToString();
-                    last = DateTime.UtcNow;
-                    StateHasChanged();
-                }
-            }
-            answer = sb.ToString();
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex)
-        {
-            studyError = ex.Message;
-        }
-        finally
-        {
-            // Kept, even when stopped part way: what was written so far is still useful.
-            if (!string.IsNullOrWhiteSpace(answer))
-            {
-                var e = await Questions.AddAsync(UserId, course, askedIn, conv, q, passage, answer.Trim(), sources);
-                savedSources[e.Id] = sources;
-                myQuestions.Add(e);
-            }
-            pendingQuestion = pendingQuote = askStage = answer = null;
-            studyBusy = null;
-        }
-    }
-
-    // ---------- resources ----------
-
-    private string? openError;
-
-    private RenderFragment ResourcesTab() => __builder =>
-    {
-        var sectionFiles = CurrentSection?.Files ?? [];
-        if (course!.Resources.Count == 0 && lesson!.Attachments.Count == 0 && sectionFiles.Count == 0)
-        {
-            <p class="muted">@L["This lesson has no attachments, and the course has no extra folders."]</p>
-            return;
-        }
-        @if (lesson!.Attachments.Count > 0)
-        {
-            <h3 class="res-head">@L["This lesson"]</h3>
-            @AttachmentList(lesson.Attachments)
-        }
-        @if (sectionFiles.Count > 0)
-        {
-            <h3 class="res-head">@L["This section"]</h3>
-            @AttachmentList(sectionFiles)
-        }
-        @if (course.Resources.Count > 0)
-        {
-            <h3 class="res-head">@L["Course folders"]</h3>
-            @if (openError is not null) { <p class="error tiny">@openError</p> }
-            <ul class="resources">
-                @foreach (var r in course.Resources)
-                {
-                    <li>
-                        <div>
-                            <div class="r-name with-icon"><Icon Name="folder" /> @r.Name</div>
-                            <div class="muted tiny">@r.RelativePath</div>
-                        </div>
-                        <div class="row">
-                            <a class="btn ghost small" href="@($"code/{r.Id}")">@L["Browse code"]</a>
-                            <a class="btn ghost small" href="@($"code/{r.Id}/zip")" download><Icon Name="download" /> Zip</a>
-                            @if (CanOpenLocalApps && IsAdmin)
-                            {
-                                <button class="btn ghost small" @onclick='() => Open("vscode", r)'>VS Code</button>
-                                <button class="btn ghost small" @onclick='() => Open("rider", r)'>Rider</button>
-                                <button class="btn ghost small" @onclick='() => Open("finder", r)'>Finder</button>
-                            }
-                        </div>
-                    </li>
-                }
-            </ul>
-        }
-    };
-
-    /// <summary>First folder of a section's path ("Part One" for Part One / Basics).</summary>
-    private static string TopFolder(Section s) => s.FullTitle.Split(" / ")[0];
-
-    /// <summary>Indexes of the sections under the same top-level folder (only folder sections are grouped).</summary>
-    private List<int> GroupIndexes(string top) =>
-        course!.Sections.Select((s, i) => (s, i)).Where(x => (x.s.Group is not null || course.Sections.Any(o => o.Group?.Split(" / ")[0] == x.s.Title)) && TopFolder(x.s) == top)
-            .Select(x => x.i).ToList();
-
-    /// <summary>Section name inside its group: "Basics" for "Part One / Basics"; the folder's own lessons are "Main Lessons".</summary>
-    private string RelativeTitle(Section s, string top) => s.FullTitle == top ? L["Main Lessons"] : s.FullTitle[(top.Length + 3)..];
-
-    private void ToggleGroup(List<int> members)
-    {
-        if (members.Any(openSections.Contains)) foreach (var i in members) openSections.Remove(i);
-        else foreach (var i in members) openSections.Add(i);
-    }
-
-    /// <summary>Translates the section names the scanner generates; folder-based names are shown as-is.</summary>
-    private string SectionTitle(string? title) => Format.SectionTitle(L, title);
-
-    private static string AttIcon(string ext) => ext switch
-    {
-        "pdf" or "doc" or "docx" or "md" or "txt" => "file-text",
-        "zip" or "7z" or "rar" => "file-archive",
-        "ppt" or "pptx" or "key" => "chart-column",
-        "png" or "jpg" or "jpeg" or "svg" or "gif" => "image",
-        _ => "paperclip",
-    };
-
-    private static RenderFragment AttachmentList(IReadOnlyList<Attachment> files) => __builder =>
-    {
-        <ul class="attachments">
-            @foreach (var a in files)
-            {
-                <li>
-                    <span class="att-icon"><Icon Name="@AttIcon(a.Extension)" /></span>
-                    <a href="@a.Url" target="@(a.OpensInBrowser ? "_blank" : null)">@a.Name</a>
-                    <span class="muted tiny">@Format.Bytes(a.SizeBytes)</span>
-                    <a class="tiny accent" href="@($"{a.Url}?download=true")" download title="Download"><Icon Name="download" /></a>
-                </li>
-            }
-        </ul>
-    };
-
-    // ---------- called from player.js / offline.js ----------
+    // ---------- called from player.js / offline.js / cast.js ----------
 
     [JSInvokable]
     public async Task ReportPosition(string lessonId, double position, double duration, double watched)
@@ -1815,7 +747,11 @@ else
         if (target.Kind == LessonKind.Article && progress.GetValueOrDefault(target.RelativePath) is { } before)
             position = Math.Max(position, before.PositionSeconds);
         progress[target.RelativePath] = await ProgressService.SavePositionAsync(UserId, course, target, position, duration, watched);
-        if (wasDone != IsDone(target)) stats = ProgressService.Stats(course, progress);
+        if (wasDone != IsDone(target))
+        {
+            stats = ProgressService.Stats(course, progress);
+            if (IsDone(target)) queuedPaths.Remove(target.RelativePath);
+        }
         if (Me is { IsKid: true } kid)
         {
             kidRemaining = await WatchTime.RemainingAsync(kid);
@@ -1832,6 +768,9 @@ else
     public Task Previous() => InvokeAsync(GoPrev);
 
     [JSInvokable]
+    public Task Next() => InvokeAsync(GoNext);
+
+    [JSInvokable]
     public Task OnCastAvailable(bool available) => InvokeAsync(() => { castAvailable = available; StateHasChanged(); });
 
     [JSInvokable]
@@ -1844,17 +783,15 @@ else
         if (course is null || target is null) return;
         progress[target.RelativePath] = await ProgressService.SetCompletedAsync(UserId, course, target, true);
         stats = ProgressService.Stats(course, progress);
+        queuedPaths.Remove(target.RelativePath);
         if (sleepAfterLesson)
         {
             sleepAfterLesson = false;
             sleepChoice = 0;
         }
-        else if (autoplay && nextLesson is not null && target.Id == lesson?.Id) _ = RunCountdown();
+        else if (autoplay && NextLesson is not null && target.Id == lesson?.Id) _ = RunCountdown();
         await InvokeAsync(StateHasChanged);
     }
-
-    [JSInvokable]
-    public Task Next() => InvokeAsync(GoNext);
 
     [JSInvokable]
     public async Task AddBookmark(string lessonId, double seconds)
@@ -1890,6 +827,13 @@ else
     [JSInvokable]
     public Task OnCourseOfflineProgress(string status) => InvokeAsync(() => { courseOffline = status.Length == 0 ? null : status; StateHasChanged(); });
 
+    /// <summary>A reading page linked to another lesson of this course (see /lesson/{id}/… in Program.cs).</summary>
+    [JSInvokable]
+    public Task OpenLesson(string lessonId) => InvokeAsync(() =>
+    {
+        if (course is not null && lessons.Any(l => l.Id == lessonId)) Nav.NavigateTo($"course/{course.Id}/{lessonId}");
+    });
+
     // ---------- UI actions ----------
 
     private bool IsDone(Lesson l) => progress.TryGetValue(l.RelativePath, out var p) && p.Completed;
@@ -1899,14 +843,27 @@ else
         if (course is null) return;
         progress[l.RelativePath] = await ProgressService.SetCompletedAsync(UserId, course, l, !IsDone(l));
         stats = ProgressService.Stats(course, progress);
+        if (IsDone(l)) queuedPaths.Remove(l.RelativePath);
     }
 
-    private void ToggleSection(int i)
+    private async Task ToggleQueue(Lesson l)
     {
-        if (!openSections.Remove(i)) openSections.Add(i);
+        if (course is null || IsGuest) return;
+        var queued = await Queue.ToggleAsync(UserId, course, l);
+        if (queued) queuedPaths.Add(l.RelativePath); else queuedPaths.Remove(l.RelativePath);
+        await ToastAsync(queued ? L["Added to your queue"] : L["Removed from your queue"]);
     }
 
-    private void GoNext() { if (nextLesson is not null) Nav.NavigateTo($"course/{course!.Id}/{nextLesson.Id}"); }
+    private void GoNext()
+    {
+        if (FromQueue)
+        {
+            if (queueNext is { } q) Nav.NavigateTo($"course/{q.Course.Id}/{q.Lesson.Id}?queue=1");
+            return;
+        }
+        if (nextLesson is not null) Nav.NavigateTo($"course/{course!.Id}/{nextLesson.Id}");
+    }
+
     private void GoPrev() { if (prevLesson is not null) Nav.NavigateTo($"course/{course!.Id}/{prevLesson.Id}"); }
 
     private async Task ApplyRate()
@@ -1953,28 +910,30 @@ else
         await offline.InvokeVoidAsync("saveCourse", items, selfRef);
     }
 
-    private async Task<double> CurrentTime() =>
-        module is not null && lesson?.Kind == LessonKind.Video && videoSrc is not null ? await module.InvokeAsync<double>("getTime") : 0;
-
     private async Task AddBookmarkNow()
     {
         if (lesson is null) return;
         await AddBookmark(lesson.Id, await CurrentTime());
-        if (module is not null) await module.InvokeVoidAsync("toast", L["Bookmarked"].ToString());
+        await ToastAsync(L["Bookmarked"]);
     }
 
-    private async Task StartNote()
+    private async Task ToggleFavorite()
     {
-        newNoteAt = await CurrentTime();
-        newNoteText = "";
-        if (module is not null && lesson?.Kind == LessonKind.Video && videoSrc is not null) await module.InvokeVoidAsync("pause");
+        if (course is null) return;
+        meta = await UserData.UpdateMetaAsync(UserId, course, m => m.Favorite = !m.Favorite);
     }
 
-    private async Task SaveNote()
+    private async Task SetSkipIntro(double seconds)
     {
-        if (course is null || lesson is null || string.IsNullOrWhiteSpace(newNoteText)) return;
-        notes.Add(await UserData.AddNoteAsync(UserId, course, lesson, NoteKind.Note, newNoteAt ?? 0, newNoteText, newNoteQuote));
-        CancelNote();
+        if (module is not null) await module.InvokeVoidAsync("setSkipIntro", seconds);
+    }
+
+    private async Task ResetCourse()
+    {
+        if (course is null) return;
+        await ProgressService.ResetCourseAsync(UserId, course);
+        progress = [];
+        stats = ProgressService.Stats(course, progress);
     }
 
     // ---------- listening mode, sleep timer, casting ----------
@@ -2042,186 +1001,7 @@ else
         }, selfRef);
     }
 
-    // ---------- household ----------
-
-    private async Task ToggleShare(Note n)
-    {
-        await Comments.SetNoteSharedAsync(UserId, n.Id, !n.Shared);
-        n.Shared = !n.Shared;
-    }
-
-    private async Task JumpToShared(SharedNoteView n)
-    {
-        if (n.LessonPath == lesson?.RelativePath) { await Seek(n.Seconds); return; }
-        var target = Library.FindByPath(n.LessonPath);
-        if (target is not null) Nav.NavigateTo($"course/{target.Value.Course.Id}/{target.Value.Lesson.Id}?t={(int)n.Seconds}");
-    }
-
-    private async Task PostComment()
-    {
-        if (course is null || lesson is null || IsGuest || string.IsNullOrWhiteSpace(newComment)) return;
-        double? at = commentAtTime && lesson.Kind == LessonKind.Video ? await CurrentTime() : null;
-        if (await Comments.AddAsync(UserId, course, lesson, newComment, at) is { } c) comments.Add(c);
-        newComment = "";
-    }
-
-    private async Task DeleteComment(CommentView c)
-    {
-        await Comments.DeleteAsync(c.Id, UserId, IsAdmin);
-        comments.Remove(c);
-    }
-
-    private string? deckMessage;
-
-    private async Task AddCardsToDeck()
-    {
-        if (course is null || lesson is null || cards is null) return;
-        var n = await Reviews.AddAsync(UserId, course, lesson, cards);
-        deckMessage = n == 0 ? L["These cards are already in your deck."] : L["Added {0} cards to your review deck.", n];
-        studyError = null;
-        if (module is not null) await module.InvokeVoidAsync("toast", deckMessage);
-    }
-
-    private async Task CreateGuestLink()
-    {
-        if (course is null || IsGuest || IsKid) return;
-        var token = await Guests.CreateAsync(UserId, course, guestLabel, TimeSpan.FromDays(Math.Clamp(guestDays, 1, 365)));
-        newGuestUrl = $"{Nav.BaseUri}guest/{token}";
-        guestLabel = "";
-        guestLinks = await Guests.ListAsync(UserId, IsAdmin, course.FolderName);
-    }
-
-    private async Task RevokeGuest(GuestLinkInfo g)
-    {
-        await Guests.RevokeAsync(g.Id, UserId, IsAdmin);
-        guestLinks = await Guests.ListAsync(UserId, IsAdmin, course!.FolderName);
-        newGuestUrl = null;
-    }
-
-    private void CancelNote()
-    {
-        newNoteAt = null;
-        newNoteText = "";
-        newNoteQuote = null;
-    }
-
-    /// <summary>Text selected in the lesson (reader.js): start a note about it.</summary>
-    [JSInvokable]
-    public Task NoteAbout(string text, double at) => InvokeAsync(async () =>
-    {
-        if (lesson is null || string.IsNullOrWhiteSpace(text)) return;
-        newNoteQuote = Clip(text.Trim(), 2000);
-        // A video note keeps its moment; a reading note remembers where on the page it is.
-        newNoteAt = lesson.Kind == LessonKind.Video ? await CurrentTime() : Math.Clamp(at, 0, 1);
-        if (tab != "Notes") await SetTab("Notes");
-        StateHasChanged();
-        await Task.Yield();
-        try { await noteRef.FocusAsync(); } catch (Exception) { /* not rendered yet */ }
-    });
-
-    [JSInvokable]
-    public Task RemoveHighlight(int id) => InvokeAsync(async () =>
-    {
-        if (notes.FirstOrDefault(n => n.Id == id && n.Kind == NoteKind.Highlight) is not { } n) return;
-        await DeleteHighlight(n);
-        StateHasChanged();
-    });
-
-    private async Task SaveEdit(Note n)
-    {
-        await UserData.UpdateNoteAsync(UserId, n.Id, editingText);
-        n.Text = editingText.Trim();
-        editingNote = null;
-    }
-
-    private async Task DeleteNote(Note n)
-    {
-        await UserData.DeleteNoteAsync(UserId, n.Id);
-        notes.Remove(n);
-    }
-
-    private async Task JumpTo(Note n)
-    {
-        if (n.LessonPath == lesson?.RelativePath)
-        {
-            await Seek(n.Seconds);
-            return;
-        }
-        var target = Library.FindByPath(n.LessonPath);
-        if (target is not null) Nav.NavigateTo($"course/{target.Value.Course.Id}/{target.Value.Lesson.Id}?t={(int)n.Seconds}");
-    }
-
-    private async Task ToggleFavorite()
-    {
-        if (course is null) return;
-        meta = await UserData.UpdateMetaAsync(UserId, course, m => m.Favorite = !m.Favorite);
-    }
-
-    private async Task ToggleArchived()
-    {
-        if (course is null) return;
-        meta = await UserData.UpdateMetaAsync(UserId, course, m => m.Archived = !m.Archived);
-    }
-
-    private async Task SetSkipIntro(ChangeEventArgs e)
-    {
-        if (course is null || !double.TryParse(e.Value?.ToString(), System.Globalization.CultureInfo.InvariantCulture, out var s)) return;
-        meta = await UserData.UpdateMetaAsync(UserId, course, m => m.SkipIntroSeconds = s);
-        if (module is not null) await module.InvokeVoidAsync("setSkipIntro", s);
-    }
-
-    private int pathToAdd;
-
-    private async Task AddToPath()
-    {
-        if (course is null || pathToAdd == 0) return;
-        await UserData.AddToPathAsync(UserId, pathToAdd, course);
-        paths = await UserData.PathsAsync(UserId);
-        pathToAdd = 0;
-    }
-
-    private CourseManifest? manifest;
-    private string? manifestError;
-
-    private void EditDetails()
-    {
-        manifestError = null;
-        manifest = CourseLibrary.ReadManifest(course!.FullPath) ?? new CourseManifest
-        {
-            Title = course.Title == Path.GetFileName(course.FullPath) ? null : course.Title,
-            Author = course.Author,
-            Description = course.Description,
-        };
-    }
-
-    private async Task SaveDetails()
-    {
-        if (course is null || manifest is null || !IsAdmin) return;
-        try
-        {
-            static string? Clean(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
-            manifest.Title = Clean(manifest.Title);
-            manifest.Author = Clean(manifest.Author);
-            manifest.Description = Clean(manifest.Description);
-            manifest.Cover = Clean(manifest.Cover);
-            await Library.SaveManifestAsync(course, manifest);
-            manifest = null;
-            await LoadAsync();
-        }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
-        {
-            manifestError = L["Couldn't write course.json. The courses folder is probably mounted read-only; mount it read-write to edit course details here, or add the file yourself."];
-        }
-        catch (Exception ex)
-        {
-            manifestError = ex.Message;
-        }
-    }
-
-    private async Task Open(string with, ResourceFolder r)
-    {
-        openError = module is null ? null : await module.InvokeAsync<string?>("openWith", with, r.Id, "");
-    }
+    // ---------- autoplay countdown ----------
 
     private async Task RunCountdown()
     {
@@ -2247,25 +1027,15 @@ else
         countdown = null;
     }
 
-    private async Task ResetCourse()
-    {
-        if (course is null) return;
-        await ProgressService.ResetCourseAsync(UserId, course);
-        progress = [];
-        stats = ProgressService.Stats(course, progress);
-    }
-
     public async ValueTask DisposeAsync()
     {
         disposed = true;
         Library.Changed -= OnLibraryChanged;
-        Prep.Changed -= OnPrepChanged;
         Transcripts.Changed -= OnServiceChanged;
         Transcoder.Changed -= OnTranscoderChanged;
         Transcoder.Changed -= OnAudioMaybeReady;
         sleepCts?.Cancel();
         CancelCountdown();
-        askCts?.Cancel();
         if (module is not null)
         {
             try
@@ -2282,11 +1052,4 @@ else
         }
         selfRef?.Dispose();
     }
-
-    /// <summary>A reading page linked to another lesson of this course (see /lesson/{id}/… in Program.cs).</summary>
-    [JSInvokable]
-    public Task OpenLesson(string lessonId) => InvokeAsync(() =>
-    {
-        if (course is not null && lessons.Any(l => l.Id == lessonId)) Nav.NavigateTo($"course/{course.Id}/{lessonId}");
-    });
 }

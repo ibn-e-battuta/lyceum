@@ -138,6 +138,9 @@ namespace Lyceum.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("CalendarTokenHash")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("TEXT");
 
@@ -213,6 +216,8 @@ namespace Lyceum.Data.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("CalendarTokenHash");
+
                     b.HasIndex("Username")
                         .IsUnique();
 
@@ -269,6 +274,59 @@ namespace Lyceum.Data.Migrations
                     b.ToTable("Questions", (string)null);
                 });
 
+            modelBuilder.Entity("Lyceum.Data.CourseCollection", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Description")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Shared")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("Collections", (string)null);
+                });
+
+            modelBuilder.Entity("Lyceum.Data.CourseCollectionItem", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("AddedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("CollectionId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("CoursePath")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CollectionId", "CoursePath")
+                        .IsUnique();
+
+                    b.ToTable("CollectionItems", (string)null);
+                });
+
             modelBuilder.Entity("Lyceum.Data.CourseMeta", b =>
                 {
                     b.Property<int>("UserId")
@@ -289,6 +347,61 @@ namespace Lyceum.Data.Migrations
                     b.HasKey("UserId", "CoursePath");
 
                     b.ToTable("CourseMeta");
+                });
+
+            modelBuilder.Entity("Lyceum.Data.CourseReview", b =>
+                {
+                    b.Property<int>("UserId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("CoursePath")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Stars")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Text")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("UserId", "CoursePath");
+
+                    b.HasIndex("CoursePath");
+
+                    b.ToTable("CourseReviews");
+                });
+
+            modelBuilder.Entity("Lyceum.Data.CourseTag", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("CoursePath")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Tag")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .UseCollation("NOCASE");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Tag");
+
+                    b.HasIndex("CoursePath", "Tag")
+                        .IsUnique();
+
+                    b.ToTable("Tags");
                 });
 
             modelBuilder.Entity("Lyceum.Data.ExternalLogin", b =>
@@ -571,6 +684,39 @@ namespace Lyceum.Data.Migrations
                     b.ToTable("Embeddings");
                 });
 
+            modelBuilder.Entity("Lyceum.Data.QueueItem", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("AddedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CoursePath")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LessonPath")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Order")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "LessonPath")
+                        .IsUnique();
+
+                    b.HasIndex("UserId", "Order");
+
+                    b.ToTable("Queue", (string)null);
+                });
+
             modelBuilder.Entity("Lyceum.Data.ReviewCard", b =>
                 {
                     b.Property<int>("Id")
@@ -669,6 +815,22 @@ namespace Lyceum.Data.Migrations
                     b.ToTable("TranscriptSources");
                 });
 
+            modelBuilder.Entity("Lyceum.Data.UserAchievement", b =>
+                {
+                    b.Property<int>("UserId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Key")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("UnlockedAt")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("UserId", "Key");
+
+                    b.ToTable("Achievements", (string)null);
+                });
+
             modelBuilder.Entity("Lyceum.Data.WatchDay", b =>
                 {
                     b.Property<int>("UserId")
@@ -688,6 +850,15 @@ namespace Lyceum.Data.Migrations
                     b.ToTable("WatchDays");
                 });
 
+            modelBuilder.Entity("Lyceum.Data.CourseCollectionItem", b =>
+                {
+                    b.HasOne("Lyceum.Data.CourseCollection", null)
+                        .WithMany("Items")
+                        .HasForeignKey("CollectionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Lyceum.Data.LearningPathItem", b =>
                 {
                     b.HasOne("Lyceum.Data.LearningPath", null)
@@ -695,6 +866,11 @@ namespace Lyceum.Data.Migrations
                         .HasForeignKey("LearningPathId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Lyceum.Data.CourseCollection", b =>
+                {
+                    b.Navigation("Items");
                 });
 
             modelBuilder.Entity("Lyceum.Data.LearningPath", b =>
